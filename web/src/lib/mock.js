@@ -66,14 +66,14 @@ const SCRIPT = [
 const CLAIMS = [
   { claim_id: 'k1', sentence_id: 's1', type: 'qualitative', verdict: 'not_enough_info', quote: null, chunk_id: null, confidence: 0.3 },
   { claim_id: 'k2', sentence_id: 's2', type: 'feature', verdict: 'supported', quote: 'every claim is checked against the sources', chunk_id: 'c1', confidence: 0.94 },
-  { claim_id: 'k3', sentence_id: 's3', type: 'tech', verdict: 'supported', quote: 'Three Fetch.ai agents work as one pipeline', chunk_id: 'c1', confidence: 0.9 },
+  { claim_id: 'k3', sentence_id: 's3', type: 'tech', text: 'Built with Fetch.ai agents', checks: [{ name: 'readme_vs_code', result: 'pass', package: 'uagents', file: 'requirements.txt' }], verdict: 'supported', quote: 'Three Fetch.ai agents work as one pipeline', chunk_id: 'c1', confidence: 0.9 },
   { claim_id: 'k4', sentence_id: 's3', type: 'numeric', verdict: 'unverifiable', quote: null, chunk_id: null, confidence: 0.2 },
   { claim_id: 'k5', sentence_id: 's4', type: 'feature', verdict: 'supported', quote: 'Every verdict must quote a real passage, and code checks that the quote exists in the source.', chunk_id: 'c3', confidence: 0.97 },
-  { claim_id: 'k6', sentence_id: 's5', type: 'tech', verdict: 'supported', quote: 'fastapi', chunk_id: 'c2', confidence: 0.88 },
-  { claim_id: 'k7', sentence_id: 's5', type: 'tech', verdict: 'contradicted', quote: 'uagents\nfastapi\nuvicorn', chunk_id: 'c2', confidence: 0.85 },
+  { claim_id: 'k6', sentence_id: 's5', type: 'tech', text: 'Built with FastAPI', checks: [{ name: 'readme_vs_code', result: 'pass', package: 'fastapi', file: 'requirements.txt' }], verdict: 'supported', quote: 'fastapi', chunk_id: 'c2', confidence: 0.88 },
+  { claim_id: 'k7', sentence_id: 's5', type: 'tech', text: 'Uses LangChain and a vector database', checks: [{ name: 'readme_vs_code', result: 'fail', package: 'langchain', file: null, searched: ['requirements.txt', 'package.json', 'pyproject.toml'] }], verdict: 'contradicted', quote: 'uagents\nfastapi\nuvicorn', chunk_id: 'c2', confidence: 0.85 },
   { claim_id: 'k8', sentence_id: 's6', type: 'feature', verdict: 'supported', quote: 'One rewrite pass.', chunk_id: 'c4', confidence: 0.92 },
   { claim_id: 'k9', sentence_id: 's6', type: 'qualitative', verdict: 'mismatch', quote: 'One rewrite pass.', chunk_id: 'c4', confidence: 0.5 },
-].map((c) => ({ ...c, text: SCRIPT.find((s) => s.sentence_id === c.sentence_id).text }))
+].map((c) => ({ ...c, text: c.text ?? SCRIPT.find((s) => s.sentence_id === c.sentence_id).text }))
 
 // Pick a failure to preview with ?mock=fail-agent or ?mock=fail-tts in the URL.
 const SCENARIO = new URLSearchParams(location.search).get('mock') ?? 'ok'
@@ -105,6 +105,25 @@ export function mockJob() {
     ],
     length_sec: 60,
     audience: 'judges',
+    // ASSUMED (P2 add-on): angle proposals, votes and the winner. If the add-on is
+    // cut, send angle_vote: null and angle: "technical"; the panel says so.
+    angle: t >= 4.5 ? 'demo-first' : null,
+    angle_vote:
+      t >= 4.5
+        ? {
+            proposals: [
+              { agent: 'pitch', angle: 'technical', reason: 'Lead with the 3-agent pipeline and the verifier layers' },
+              { agent: 'verifier', angle: 'demo-first', reason: 'The sources best support what the demo shows, not the roadmap' },
+              { agent: 'persona', angle: 'demo-first', reason: 'Judges want to see it work in the first 20 seconds' },
+            ],
+            votes: [
+              { voter: 'pitch', choice: 'technical' },
+              { voter: 'verifier', choice: 'demo-first' },
+              { voter: 'persona', choice: 'demo-first' },
+            ],
+            winner: 'demo-first',
+          }
+        : null,
     // ASSUMED: per-agent status, so the live view doesn't have to derive it from events.
     agents,
     // ASSUMED: scrape warnings per URL.
@@ -113,6 +132,11 @@ export function mockJob() {
     claims: t >= 9.5 ? CLAIMS : [],
     sources: SOURCES,
     rejected_evidence: t >= 8.5 ? 1 : 0,
+    // ASSUMED: the quotes the quote check threw out, for the counter's detail view.
+    rejected_quotes:
+      t >= 8.5
+        ? [{ claim_id: 'k4', quote: 'scrapes, writes and verifies in 45 seconds', chunk_id: 'c1', match_score: 41, outcome: 'unverifiable after retry' }]
+        : [],
     score_v1: t >= 9.5 ? 0.62 : null,
     score_v2: t >= 12.5 ? 0.89 : null,
     // Mock has no audio file; the player falls back to the browser voice.

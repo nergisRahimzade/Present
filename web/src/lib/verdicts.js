@@ -13,3 +13,5 @@ export const AGENT_INFO = {
   verifier: { name: 'Verifier', station: 'Taster' },
   tts: { name: 'TTS (bought)', station: 'Pass' },
 }
+
+AGENT_INFO.persona = { name: 'Persona voter (bought)', station: 'Regular' }
