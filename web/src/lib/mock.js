@@ -105,6 +105,25 @@ export function mockJob() {
     ],
     length_sec: 60,
     audience: 'judges',
+    // ASSUMED (P2 add-on): angle proposals, votes and the winner. If the add-on is
+    // cut, send angle_vote: null and angle: "technical"; the panel says so.
+    angle: t >= 4.5 ? 'demo-first' : null,
+    angle_vote:
+      t >= 4.5
+        ? {
+            proposals: [
+              { agent: 'pitch', angle: 'technical', reason: 'Lead with the 3-agent pipeline and the verifier layers' },
+              { agent: 'verifier', angle: 'demo-first', reason: 'The sources best support what the demo shows, not the roadmap' },
+              { agent: 'persona', angle: 'demo-first', reason: 'Judges want to see it work in the first 20 seconds' },
+            ],
+            votes: [
+              { voter: 'pitch', choice: 'technical' },
+              { voter: 'verifier', choice: 'demo-first' },
+              { voter: 'persona', choice: 'demo-first' },
+            ],
+            winner: 'demo-first',
+          }
+        : null,
     // ASSUMED: per-agent status, so the live view doesn't have to derive it from events.
     agents,
     // ASSUMED: scrape warnings per URL.

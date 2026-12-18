@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { AnglePanel } from '../components/AnglePanel'
 import { AudioCard, CreditsCard, ScoreCard } from '../components/Panels'
 import { Shell } from '../components/Shell'
 import { ReadmeVsCodePanel, RejectedEvidencePanel } from '../components/VerifierPanels'
@@ -43,7 +44,10 @@ export function ResultsPage() {
     <Shell right={<Link to="/" className="text-sm text-sage hover:underline">New pitch</Link>}>
       <div className="flex flex-wrap items-end justify-between gap-4 pt-4">
         <div>
-          <p className="label">Ticket {j.job_id} · {j.length_sec / 60} min · for {j.audience}</p>
+          <p className="label">
+            Ticket {j.job_id} · {j.length_sec / 60} min · for {j.audience}
+            {j.angle && ` · ${j.angle} angle`}
+          </p>
           <h1 className="mt-2 font-display text-4xl font-medium tracking-tight">
             {{ done: 'Your pitch is ready.', failed: 'This order didn\u2019t make it.' }[j.status] ?? 'Brewing your pitch…'}
           </h1>
@@ -139,6 +143,7 @@ export function ResultsPage() {
           {/* Source panel */}
           {claim && <SourcePanel claim={claim} source={j.sources[claim.chunk_id]} onClose={() => setOpenClaim(null)} />}
 
+          <AnglePanel vote={j.angle_vote} angle={j.angle} />
           <ScoreCard v1={j.score_v1} v2={j.score_v2} claims={j.claims} />
           <div className="grid gap-6 md:grid-cols-2">
             <ReadmeVsCodePanel claims={j.claims} onOpen={setOpenClaim} />
