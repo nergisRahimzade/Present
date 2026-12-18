@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { VERDICTS } from '../lib/verdicts'
+import { Bow } from './Bow'
 
 const pct = (x) => (x == null ? '–' : `${Math.round(x * 100)}%`)
 
@@ -9,14 +10,14 @@ export function ScoreCard({ v1, v2, claims }) {
   const total = claims.length
   const delta = v1 != null && v2 != null ? Math.round((v2 - v1) * 100) : null
   return (
-    <section className="card p-6">
-      <h2 className="label">Groundedness</h2>
+    <section className="card pop-in p-6">
+      <h2 className="label flex items-center gap-2">Groundedness <Bow className="h-5 w-8" /></h2>
       <div className="mt-3 flex items-end gap-4">
         <ScoreNum label="Draft v1" value={pct(v1)} />
         <span className="pb-3 font-mono text-mocha" aria-hidden>→</span>
         <ScoreNum label="After fix" value={pct(v2)} accent />
         {delta != null && (
-          <span className="mb-3 rounded-full bg-sage-soft px-2 py-0.5 font-mono text-xs text-sage-deep">
+          <span className="mb-3 rounded-full bg-gold/15 px-2 py-0.5 font-mono text-xs text-[#8a6f3e]">
             {delta >= 0 ? '+' : ''}{delta} pts
           </span>
         )}
@@ -48,7 +49,7 @@ function ScoreNum({ label, value, accent }) {
   return (
     <div>
       <p className="label">{label}</p>
-      <p className={`font-display text-5xl leading-none tabular-nums ${accent ? 'text-sage' : 'text-roast'}`}>{value}</p>
+      <p className={`font-display text-5xl leading-none tabular-nums ${accent ? 'text-gold' : 'text-roast'}`}>{value}</p>
     </div>
   )
 }
@@ -77,7 +78,7 @@ export function AudioCard({ url, duration, target, error, script, jobDone }) {
   const off = duration != null ? duration - target : null
 
   return (
-    <section className="card p-6">
+    <section className="card pop-in p-6">
       <h2 className="label">Audio</h2>
       {error && (
         <p className="mt-4 rounded-lg border border-v-contradicted/30 bg-v-contradicted/5 px-3 py-2 text-sm text-v-contradicted">
@@ -107,7 +108,7 @@ export function AudioCard({ url, duration, target, error, script, jobDone }) {
 
 export function CreditsCard({ credits }) {
   return (
-    <section className="card p-6">
+    <section className="card pop-in p-6">
       <h2 className="label">Credits</h2>
       <ul className="mt-4 grid gap-3 text-sm">
         {credits.map((c) => (

@@ -11,8 +11,8 @@ import { AGENT_INFO } from '../lib/verdicts'
 
 const STATUS_STYLE = {
   waiting: 'text-mocha',
-  working: 'text-sage',
-  done: 'text-roast',
+  working: 'text-gold',
+  done: 'text-sage',
   failed: 'text-v-contradicted',
   stopped: 'text-mocha',
 }
@@ -35,7 +35,7 @@ export function ResultsPage() {
       </Shell>
     )
   }
-  if (!j) return <Shell><p className="label mt-10">Loading ticket…</p></Shell>
+  if (!j) return <Shell><p className="label mt-10">Loading your gift…</p></Shell>
 
   const claim = j.claims.find((c) => c.claim_id === openClaim)
   const lastEvent = (agent) => [...(events.data ?? [])].reverse().find((e) => e.agent === agent)
@@ -45,11 +45,11 @@ export function ResultsPage() {
       <div className="flex flex-wrap items-end justify-between gap-4 pt-4">
         <div>
           <p className="label">
-            Ticket {j.job_id} · {j.length_sec / 60} min · for {j.audience}
+            Gift {j.job_id} · {j.length_sec / 60} min · for {j.audience}
             {j.angle && ` · ${j.angle} angle`}
           </p>
           <h1 className="mt-2 font-display text-4xl font-medium tracking-tight">
-            {{ done: 'Your pitch is ready.', failed: 'This order didn\u2019t make it.' }[j.status] ?? 'Brewing your pitch…'}
+            {{ done: 'Unwrapped.', failed: 'This gift didn\u2019t make it.' }[j.status] ?? 'Wrapping your pitch…'}
           </h1>
         </div>
       </div>
@@ -78,8 +78,8 @@ export function ResultsPage() {
 
       <div className="mt-8 grid gap-6 lg:grid-cols-[18rem_1fr]">
         {/* Live agent view */}
-        <aside className="card h-fit p-5">
-          <h2 className="label">The bar</h2>
+        <aside className="card pop-in h-fit p-5">
+          <h2 className="label">The workshop</h2>
           <ul className="mt-4 grid gap-4">
             {j.agents.map((a) => (
               <li key={a.name} className="grid gap-1">
@@ -111,7 +111,8 @@ export function ResultsPage() {
 
         <div className="grid gap-6">
           {/* Script with verdict badges */}
-          <section className="card p-6 sm:p-8">
+          <section className="card pop-in p-6 pt-9 sm:p-8 sm:pt-10">
+            <span className="ribbon-band" aria-hidden />
             <div className="flex items-baseline justify-between">
               <h2 className="label">Script {j.script && `v${j.script.version}`}</h2>
               <span className="label">{j.claims.length} claims checked</span>

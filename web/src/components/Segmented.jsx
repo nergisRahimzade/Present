@@ -1,4 +1,4 @@
-// A row of radio buttons styled as one pill: "Single / Double".
+// A row of radio buttons styled as one pill: "Small box / Large box".
 export function Segmented({ name, value, onChange, options }) {
   return (
     <div role="radiogroup" className="well grid auto-cols-fr grid-flow-col gap-1 p-1">

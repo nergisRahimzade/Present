@@ -5,8 +5,8 @@ export function Shell({ children, right }) {
     <div className="mx-auto flex min-h-dvh max-w-6xl flex-col px-5 sm:px-8">
       <header className="flex items-center justify-between py-6">
         <Link to="/" className="group flex items-center gap-2.5">
-          <img src="/cup.svg" alt="" className="size-8 transition-transform group-hover:-rotate-6" />
-          <span className="font-display text-xl font-semibold tracking-tight">Present</span>
+          <img src="/gift.svg" alt="" data-intro-logo className="size-8 transition-transform group-hover:-rotate-6" />
+          <span data-intro-word className="font-display text-xl font-semibold tracking-tight">Present</span>
         </Link>
         {right}
       </header>

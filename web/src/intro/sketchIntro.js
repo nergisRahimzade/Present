@@ -457,8 +457,18 @@ addEventListener('resize', resize)
 
 if (matchMedia('(prefers-reduced-motion: reduce)').matches) clock = 10
 
-return () => {
+const dispose = () => {
   cancelAnimationFrame(raf)
   removeEventListener('resize', resize)
   renderer.dispose()
-}}
+}
+// Where the globe sits on screen, so the page can fly it into the header logo.
+dispose.globeOnScreen = () => {
+  if (!node.Globe?.visible) return null
+  node.Globe.getWorldPosition(v3)
+  const sc = node.Globe.scale.y
+  const [, top] = toScreen(v3.x, v3.y + 1.0 * sc, v3.z)
+  const [x, bottom] = toScreen(v3.x, v3.y - 0.91 * sc, v3.z)
+  return { x, y: (top + bottom) / 2, h: bottom - top }
+}
+return dispose}
