@@ -11,8 +11,6 @@ os.environ["AGENTVERSE_API_KEY"] = ""
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from fetch_hackkit.cards import validate  # noqa: E402
-
 import agent  # noqa: E402
 from brief import chunk_text  # noqa: E402
 
@@ -25,12 +23,16 @@ async def test_brief_card(monkeypatch):
     async def build(urls):
         assert urls == ["https://example.org"]
         return SimpleNamespace(problem=SimpleNamespace(value="Lost notes"),
-                               solution=SimpleNamespace(value="Search")), [], []
+                               solution=SimpleNamespace(value="Search"),
+                               features=[SimpleNamespace(value="Tagging"),
+                                         SimpleNamespace(value="Export")],
+                               tech_stack=[SimpleNamespace(value="FastAPI")]), [], []
 
     monkeypatch.setattr(agent, "build_brief", build)
-    card = await agent.on_text(None, SimpleNamespace(text="Read https://example.org"))
-    assert validate(card.kind, card.payload) == []
-    assert "Lost notes" in str(card.payload) and "Search" in str(card.payload)
+    reply = await agent.on_text(None, SimpleNamespace(text="Read https://example.org"))
+    assert "**Problem:** Lost notes" in reply and "**Solution:** Search" in reply
+    assert "**Features:** Tagging, Export" in reply and "**Tech stack:** FastAPI" in reply
+    assert "Built from 1/1 links." in reply
 
 
 async def test_unreadable_link(monkeypatch):

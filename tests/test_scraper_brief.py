@@ -1,0 +1,100 @@
+"""A brief with nothing in it must fail the job, never reach the Pitch agent.
+
+Run: .venv/bin/python -m pytest tests/test_scraper_brief.py -q
+"""
+
+import asyncio
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+os.environ.setdefault("AGENT_MODE", "local")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from agents import scraper_agent as scraper  # noqa: E402
+from shared.messages import JobRequest  # noqa: E402
+
+URL = "https://example.org"
+FACT = {"value": "Exports notes", "chunk_id": "k0"}
+
+
+def run_process(monkeypatch, llm, has_key=True):
+    """Run one job with the network, job store and LLM replaced."""
+    log = {"sent": [], "failed": [], "events": []}
+
+    class FakeASI1:
+        async def structured(self, prompt, schema):
+            return llm(schema)
+
+    async def fetch(client, url):
+        return [(url, "# EchoNotes\n- Exports notes")]
+
+    async def put(job_id, part, data):
+        log[part] = data
+
+    async def event(job_id, agent, message, level="info"):
+        log["events"].append(message)
+
+    async def status(*args, **kwargs):
+        pass
+
+    async def send_next(ctx, to, msg):
+        log["sent"].append(to)
+
+    async def fail(job_id, agent, exc):
+        log["failed"].append(str(exc))
+
+    class Ctx:
+        class logger:
+            exception = staticmethod(lambda *a: None)
+
+    monkeypatch.setattr(scraper, "ASI1", FakeASI1)
+    monkeypatch.setattr(scraper.llm, "available", lambda: has_key)
+    monkeypatch.setattr(scraper, "fetch_url", fetch)
+    for name, fn in {"put": put, "event": event, "status": status,
+                     "send_next": send_next, "fail": fail}.items():
+        monkeypatch.setattr(scraper.jobstore, name, fn)
+    req = JobRequest(job_id="j", urls=[URL], length_sec=60, audience="judges", tone="formal")
+    asyncio.run(scraper._process(Ctx, req))
+    return log
+
+
+@pytest.mark.parametrize("fields", [
+    {},
+    {"name": FACT},  # a name alone is not enough
+    {"summary": {"value": "Invented", "chunk_id": "k99"}},  # cites a chunk that doesn't exist
+    {"features": [{"value": "  ", "chunk_id": "k0"}]},
+])
+def test_empty_brief_fails_the_job(monkeypatch, fields):
+    log = run_process(monkeypatch, lambda schema: schema(**fields))
+    assert log["sent"] == []
+    assert len(log["failed"]) == 1 and "don't say enough" in log["failed"][0]
+    assert not any("Brief ready" in e for e in log["events"])
+
+
+def test_llm_error_fails_the_job_with_its_own_message(monkeypatch):
+    def down(schema):
+        raise scraper.ASI1Error("no key")
+
+    log = run_process(monkeypatch, down)
+    assert log["sent"] == []
+    assert log["failed"] == ["The LLM could not build a brief: no key"]
+
+
+def test_partial_brief_still_goes_to_pitch(monkeypatch):
+    log = run_process(monkeypatch, lambda schema: schema(features=[FACT]))
+    assert log["sent"] == ["pitch"] and log["failed"] == []
+    assert log["brief"]["features"] == [{"value": "Exports notes", "source": URL}]
+    assert log["brief"]["name"] is None and log["brief"]["tone"] == "formal"
+
+
+def test_without_a_key_the_rule_based_brief_is_used_and_flagged(monkeypatch):
+    def unused(schema):
+        raise AssertionError("the LLM must not be called without a key")
+
+    log = run_process(monkeypatch, unused, has_key=False)
+    assert log["sent"] == ["pitch"] and log["failed"] == []
+    assert log["brief"]["name"] == {"value": "EchoNotes", "source": URL}
+    assert any("rule-based" in e for e in log["events"])
