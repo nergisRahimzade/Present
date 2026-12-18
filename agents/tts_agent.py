@@ -13,6 +13,7 @@ Run from the repo root:  python -m agents.tts_agent
 from __future__ import annotations
 
 import asyncio
+import io
 import re
 import shutil
 import struct
@@ -47,12 +48,12 @@ async def say_to_file(text: str, path) -> None:
 MIN_AUDIO_SEC = 0.5
 
 
-def check_wav(path) -> float:
-    """Seconds of real audio in a WAV. Raises if the file is missing or broken, if the
-    sample data is shorter than the header claims or under MIN_AUDIO_SEC, or if
-    every sample is zero."""
+def check_wav(src) -> float:
+    """Seconds of real audio in a WAV (a path, or a file object such as BytesIO for a
+    downloaded one). Raises if the file is missing or broken, if the sample data is
+    shorter than the header claims or under MIN_AUDIO_SEC, or if every sample is zero."""
     try:
-        with wave.open(str(path)) as w:
+        with wave.open(src if hasattr(src, "read") else str(src)) as w:
             rate, width, channels = w.getframerate(), w.getsampwidth(), w.getnchannels()
             claimed = w.getnframes()
             data = w.readframes(claimed)
@@ -86,20 +87,37 @@ def looks_like_audio(head: bytes, content_type: str) -> bool:
     return len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0  # MPEG frame sync
 
 
+# A remote WAV is downloaded and checked in full; one bigger than this can't be, so it
+# is refused (3 min of 16-bit 44.1 kHz stereo is about 32 MB).
+MAX_REMOTE_WAV_BYTES = 40 * 1024 * 1024
+
+
+def _is_wav(head: bytes) -> bool:
+    return head[:4] == b"RIFF" and head[8:12] == b"WAVE"
+
+
 async def link_ok(url: str) -> bool:
-    """A bought agent's audio link must answer 2xx with bytes that are really audio."""
+    """A bought agent's audio link must answer 2xx with bytes that are really audio.
+    A WAV gets the same payload check as our own file (check_wav: not truncated,
+    not header-only, long enough, not silent)."""
     try:
-        async with httpx.AsyncClient(timeout=10, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
             async with client.stream("GET", url) as resp:
                 if resp.status_code >= 400:
                     return False
-                head = b""
+                body = b""
                 async for chunk in resp.aiter_bytes():
-                    head += chunk
-                    if len(head) >= 16:
-                        break
-                return looks_like_audio(head, resp.headers.get("content-type", ""))
-    except httpx.HTTPError:
+                    body += chunk
+                    if len(body) >= 16 and not _is_wav(body):
+                        break  # other formats: the first bytes decide
+                    if len(body) > MAX_REMOTE_WAV_BYTES:
+                        return False
+                if not looks_like_audio(body[:16], resp.headers.get("content-type", "")):
+                    return False
+                if _is_wav(body):
+                    check_wav(io.BytesIO(body))  # raises if it wouldn't play
+                return True
+    except (httpx.HTTPError, RuntimeError):
         return False
 
 

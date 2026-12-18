@@ -114,6 +114,83 @@ def test_bought_links_are_checked(tmp_path):
         srv.shutdown()
 
 
+def test_remote_wavs_get_the_same_payload_check(tmp_path):
+    good = (FIXTURES / "tone.wav").read_bytes()
+    (tmp_path / "tone.wav").write_bytes(good)
+    (tmp_path / "header-only.wav").write_bytes(good[:44])        # claims 1 s, no samples
+    (tmp_path / "cut.wav").write_bytes(good[:44 + 2000])         # 0.125 s of the 1 s claimed
+    _wav(tmp_path / "silent.wav", 8000, value=0)                 # 1 s of zeros
+    _wav(tmp_path / "blip.wav", 400, value=1000)                 # 0.05 s, too short
+    srv, base = _serve(tmp_path, {n: "audio/wav" for n in
+                                  ("tone.wav", "header-only.wav", "cut.wav", "silent.wav",
+                                   "blip.wav")})
+    try:
+        ok = lambda name: asyncio.run(link_ok(f"{base}/{name}"))  # noqa: E731
+        assert ok("tone.wav")
+        assert not ok("header-only.wav"), "header-only WAV must not count as audio"
+        assert not ok("cut.wav"), "truncated WAV must not count as audio"
+        assert not ok("silent.wav"), "silent WAV must not count as audio"
+        assert not ok("blip.wav"), "a WAV under MIN_AUDIO_SEC must not count"
+    finally:
+        srv.shutdown()
+
+
+def test_oversized_remote_wav_is_not_trusted(tmp_path, monkeypatch):
+    (tmp_path / "tone.wav").write_bytes((FIXTURES / "tone.wav").read_bytes())
+    monkeypatch.setattr(tts, "MAX_REMOTE_WAV_BYTES", 1000)  # can't be checked in full
+    srv, base = _serve(tmp_path, {"tone.wav": "audio/wav"})
+    try:
+        assert not asyncio.run(link_ok(f"{base}/tone.wav"))
+    finally:
+        srv.shutdown()
+
+
+def test_bad_bought_wav_falls_back_to_say_then_browser(tmp_path, monkeypatch):
+    """The whole TTS step: a bought link to a silent WAV is refused, `say` fails too,
+    so the job gets audio_error and the website reads the script in the browser."""
+    good = (FIXTURES / "tone.wav").read_bytes()
+    (tmp_path / "srv").mkdir()
+    _wav(tmp_path / "srv" / "silent.wav", 8000, value=0)
+    srv, base = _serve(tmp_path / "srv", {"silent.wav": "audio/wav"})
+    monkeypatch.setattr(tts, "AUDIO_DIR", tmp_path / "audio")
+    puts, events, statuses = [], [], []
+
+    class Reply:
+        uris, text = [f"{base}/silent.wav"], "here you go"
+
+    async def ask(*a, **k):
+        return Reply()
+
+    async def say_fails(text, path):
+        raise RuntimeError("no voice on this machine")
+
+    async def put(job_id, part, body):
+        puts.append(body)
+
+    async def get(job_id, part):
+        return [{"sentences": [{"text": "Hello judges."}]}]
+
+    async def status(job_id, s, *a, **k):
+        statuses.append(s)
+
+    async def event(job_id, agent, msg, level="info"):
+        events.append((level, msg))
+
+    monkeypatch.setattr(tts.chat, "ask", ask)
+    monkeypatch.setattr(tts, "say_to_file", say_fails)
+    for name, fn in (("put", put), ("get", get), ("status", status), ("event", event)):
+        monkeypatch.setattr(tts.jobstore, name, fn)
+    try:
+        asyncio.run(tts.on_verified(None, "verifier", tts.Verified(job_id="j1", score=0.9)))
+    finally:
+        srv.shutdown()
+    kinds = {p["kind"] for p in puts}
+    assert "audio_url" not in kinds and "audio_error" in kinds
+    assert statuses[-1] == "done"
+    assert any("doesn't play" in m for _, m in events)
+    assert good  # fixture still readable
+
+
 # ---- what the job ends up with -----------------------------------------------------------
 
 def test_say_success_publishes_audio(tmp_path, monkeypatch):
