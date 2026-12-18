@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { AudioCard, CreditsCard, ScoreCard } from '../components/Panels'
 import { Shell } from '../components/Shell'
 import { VerdictBadge } from '../components/VerdictBadge'
 import { getEvents, getJob } from '../lib/api'
@@ -11,14 +12,13 @@ const STATUS_STYLE = {
   working: 'text-sage',
   done: 'text-roast',
   failed: 'text-v-contradicted',
+  stopped: 'text-mocha',
 }
-
-const pct = (x) => (x == null ? '–' : `${Math.round(x * 100)}%`)
 
 export function ResultsPage() {
   const { id } = useParams()
   const job = usePoll(() => getJob(id), 1000, (j) => j?.status === 'done' || j?.status === 'failed')
-  const events = usePoll(() => getEvents(id), 1000, () => job.data?.status === 'done')
+  const events = usePoll(() => getEvents(id), 1000, () => ['done', 'failed'].includes(job.data?.status))
   const [openClaim, setOpenClaim] = useState(null)
 
   const j = job.data
@@ -44,18 +44,30 @@ export function ResultsPage() {
         <div>
           <p className="label">Ticket {j.job_id} · {j.length_sec / 60} min · for {j.audience}</p>
           <h1 className="mt-2 font-display text-4xl font-medium tracking-tight">
-            {j.status === 'done' ? 'Your pitch is ready.' : 'Brewing your pitch…'}
+            {{ done: 'Your pitch is ready.', failed: 'This order didn\u2019t make it.' }[j.status] ?? 'Brewing your pitch…'}
           </h1>
-        </div>
-        <div className="flex gap-6">
-          <Score label="Draft v1" value={j.score_v1} />
-          <Score label="After fix" value={j.score_v2} accent />
         </div>
       </div>
 
+      {j.status === 'failed' && (
+        <div role="alert" className="mt-6 rounded-2xl border border-v-contradicted/30 bg-v-contradicted/5 px-5 py-4">
+          <p className="font-medium text-v-contradicted">The job stopped: {j.error ?? 'an agent failed'}</p>
+          <p className="mt-1 text-sm text-roast">
+            Anything finished before the failure is still shown below.{' '}
+            <Link to="/" className="text-sage underline">Try again</Link>
+          </p>
+        </div>
+      )}
+      {job.error && (
+        <p role="status" className="well mt-6 px-4 py-3 text-sm text-roast">
+          Lost connection to the job store ({job.error.message}). Retrying every second…
+        </p>
+      )}
+
       {j.warnings.map((w) => (
         <p key={w.url} className="well mt-6 px-4 py-3 text-sm text-roast">
-          <span className="font-mono text-v-mismatch">Skipped</span> {w.url}: {w.message}
+          <span className="font-mono text-v-mismatch">Skipped source</span> {w.url}: {w.message}. The job
+          continues with your other links.
         </p>
       ))}
 
@@ -76,7 +88,9 @@ export function ResultsPage() {
                     {a.status}
                   </span>
                 </div>
-                <p className="min-h-[1.25rem] text-xs text-roast">{lastEvent(a.name)?.message ?? ''}</p>
+                <p className={`min-h-[1.25rem] text-xs ${a.status === 'failed' ? 'text-v-contradicted' : 'text-roast'}`}>
+                  {a.error ?? lastEvent(a.name)?.message ?? ''}
+                </p>
               </li>
             ))}
           </ul>
@@ -98,7 +112,9 @@ export function ResultsPage() {
               <span className="label">Rejected evidence: {j.rejected_evidence}</span>
             </div>
             {!j.script ? (
-              <p className="mt-6 text-roast">The Pitch agent is still writing.</p>
+              <p className="mt-6 text-roast">
+                {j.status === 'failed' ? 'No script was written before the job stopped.' : 'The Pitch agent is still writing.'}
+              </p>
             ) : (
               <div className="mt-5 grid gap-4 font-display text-xl leading-relaxed">
                 {j.script.sentences.map((s) => (
@@ -122,31 +138,17 @@ export function ResultsPage() {
           {/* Source panel */}
           {claim && <SourcePanel claim={claim} source={j.sources[claim.chunk_id]} onClose={() => setOpenClaim(null)} />}
 
+          <ScoreCard v1={j.score_v1} v2={j.score_v2} claims={j.claims} />
           <div className="grid gap-6 md:grid-cols-2">
-            <section className="card p-6">
-              <h2 className="label">Audio</h2>
-              {j.audio_url != null ? (
-                <>
-                  <audio controls src={j.audio_url || undefined} className="mt-4 w-full" />
-                  <p className="mt-2 font-mono text-xs text-mocha">
-                    {j.audio_duration_sec}s of {j.length_sec}s target
-                  </p>
-                </>
-              ) : (
-                <p className="mt-4 text-sm text-roast">Audio comes after the script is verified.</p>
-              )}
-            </section>
-            <section className="card p-6">
-              <h2 className="label">Credits</h2>
-              <ul className="mt-4 grid gap-3 text-sm">
-                {j.credits.map((c) => (
-                  <li key={c.agent}>
-                    <span className="font-medium">{c.agent}</span> <span className="text-mocha">by {c.creator}</span>
-                    <p className="text-roast">{c.role}</p>
-                  </li>
-                ))}
-              </ul>
-            </section>
+            <AudioCard
+              url={j.audio_url}
+              duration={j.audio_duration_sec}
+              target={j.length_sec}
+              error={j.audio_error}
+              script={j.script}
+              jobDone={j.status === 'done'}
+            />
+            <CreditsCard credits={j.credits} />
           </div>
         </div>
       </div>
@@ -154,14 +156,6 @@ export function ResultsPage() {
   )
 }
 
-function Score({ label, value, accent }) {
-  return (
-    <div className="text-right">
-      <p className="label">{label}</p>
-      <p className={`font-display text-4xl tabular-nums ${accent ? 'text-sage' : 'text-roast'}`}>{pct(value)}</p>
-    </div>
-  )
-}
 
 function SourcePanel({ claim, source, onClose }) {
   const quote = claim.quote

@@ -75,12 +75,29 @@ const CLAIMS = [
   { claim_id: 'k9', sentence_id: 's6', type: 'qualitative', verdict: 'mismatch', quote: 'One rewrite pass.', chunk_id: 'c4', confidence: 0.5 },
 ].map((c) => ({ ...c, text: SCRIPT.find((s) => s.sentence_id === c.sentence_id).text }))
 
+// Pick a failure to preview with ?mock=fail-agent or ?mock=fail-tts in the URL.
+const SCENARIO = new URLSearchParams(location.search).get('mock') ?? 'ok'
+const FAIL_AT = { 'fail-agent': 8.5, 'fail-tts': 14 }[SCENARIO] ?? Infinity
+const FAILED_AGENT = { 'fail-agent': 'verifier', 'fail-tts': 'tts' }[SCENARIO]
+const FAIL_MESSAGE = {
+  'fail-agent': 'Verifier crashed: LLM returned invalid JSON twice',
+  'fail-tts': 'TTS agent timed out after 60 s',
+}[SCENARIO]
+
 export function mockJob() {
-  const t = elapsed()
+  const t = Math.min(elapsed(), SCENARIO === 'fail-agent' ? FAIL_AT : Infinity)
+  const failed = elapsed() >= FAIL_AT
   const done = t >= 14
+  const agents = AGENTS.map((name) =>
+    failed && name === FAILED_AGENT
+      ? { name, status: 'failed', error: FAIL_MESSAGE } // ASSUMED: error text per agent
+      : { name, status: failed && agentStatus(name, t) === 'working' ? 'stopped' : agentStatus(name, t) },
+  )
   return {
     job_id: MOCK_JOB_ID,
-    status: done ? 'done' : 'running',
+    // A failed TTS still ends the job as done: the script is the main result.
+    status: failed && FAILED_AGENT !== 'tts' ? 'failed' : done ? 'done' : 'running',
+    error: failed && FAILED_AGENT !== 'tts' ? FAIL_MESSAGE : null,
     urls: [
       'https://github.com/nergisRahimzade/Present',
       'https://demo.present.dev',
@@ -89,7 +106,7 @@ export function mockJob() {
     length_sec: 60,
     audience: 'judges',
     // ASSUMED: per-agent status, so the live view doesn't have to derive it from events.
-    agents: AGENTS.map((name) => ({ name, status: agentStatus(name, t) })),
+    agents,
     // ASSUMED: scrape warnings per URL.
     warnings: t >= 2.5 ? [{ url: 'https://demo.present.dev', message: 'Page was empty after cleaning (JS-heavy site)' }] : [],
     script: t >= 6 ? { version: t >= 11 ? 2 : 1, sentences: SCRIPT } : null,
@@ -98,8 +115,10 @@ export function mockJob() {
     rejected_evidence: t >= 8.5 ? 1 : 0,
     score_v1: t >= 9.5 ? 0.62 : null,
     score_v2: t >= 12.5 ? 0.89 : null,
-    audio_url: done ? '' : null,
-    audio_duration_sec: done ? 58 : null,
+    // Mock has no audio file; the player falls back to the browser voice.
+    audio_url: done && !failed ? '' : null,
+    audio_duration_sec: done && !failed ? 58 : null,
+    audio_error: failed && FAILED_AGENT === 'tts' ? FAIL_MESSAGE : null,
     credits: [
       { agent: 'TTS agent (TBD)', creator: 'creator TBD', role: 'Reads the final script aloud' },
       { agent: 'Persona voter (TBD)', creator: 'creator TBD', role: 'Votes on the pitch angle (add-on)' },
@@ -109,7 +128,10 @@ export function mockJob() {
 
 export function mockEvents() {
   const t = elapsed()
-  return TIMELINE.filter((e) => e[0] <= t).map(([s, agent, message]) => ({
+  const timeline = TIMELINE.filter((e) => e[0] < FAIL_AT || e[1] !== FAILED_AGENT)
+  if (t >= FAIL_AT) timeline.push([FAIL_AT, FAILED_AGENT, FAIL_MESSAGE])
+  const cutoff = SCENARIO === 'fail-agent' ? Math.min(t, FAIL_AT) : t
+  return timeline.filter((e) => e[0] <= cutoff).map(([s, agent, message]) => ({
     agent,
     message,
     ts: new Date(START + s * 1000).toISOString(),
