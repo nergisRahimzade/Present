@@ -111,7 +111,7 @@ _QTY = re.compile(
     r"(?P<pre>(?:more than|less than|fewer than|at least|at most|up to|upwards of|"
     r"over|under|above|below|exceeding|about|around|approximately|roughly|nearly|"
     r"almost|circa|~)\s*)?"
-    r"(?P<cur>[$€£])?\s?"
+    r"(?P<sign>[+−-])?(?P<cur>[$€£])?\s?"
     r"(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
     r"(?P<plus>\+)?\s?"
     r"(?:(?P<scale>k|mn|m|bn|b|thousand|million|billion)\b)?\s?"
@@ -127,14 +127,18 @@ class Quantity:
     value: float      # in base units (seconds, plain count, percent points, currency)
     tol: float        # half a unit of the stated precision, in base units
     dim: str          # "%", "x", "time", "$", "count" or "id"
-    bound: str        # "eq", "min" (over/at least/+), "max" (under/up to), "approx"
+    bound: str        # eq, min/max (inclusive), gt/lt (strict), approx
     context: set      # content words right around the number
     raw: str
 
 
+_CLAUSE = re.compile(r"[.;!?\n]|,(?!\d)|\b(?:and|but|while|whereas)\b", re.I)
+
+
 def _context(text: str, start: int, end: int) -> set:
-    before = _terms(text[max(0, start - 40):start])[-3:]
-    after = _terms(text[end:end + 40])[:3]
+    # Keep a neighboring metric in another clause out of this number's context.
+    before = _terms(_CLAUSE.split(text[max(0, start - 40):start])[-1])[-3:]
+    after = _terms(_CLAUSE.split(text[end:end + 40])[0])[:3]
     # crude stem (first 5 letters) so "responds" and "response" count as one word
     return {w[:5] for w in before + after if not w[0].isdigit()}
 
@@ -148,7 +152,7 @@ def quantities(text: str) -> list[Quantity]:
         if any(a <= m.start("num") < b for a, b in versions):
             continue
         num = m.group("num").replace(",", "")
-        value = float(num)
+        value = float(num) * (-1 if m.group("sign") in ("-", "−") else 1)
         decimals = len(num.split(".")[1]) if "." in num else 0
         step = 10 ** -decimals
         scale = _SCALE.get((m.group("scale") or "").lower(), 1)
@@ -166,8 +170,10 @@ def quantities(text: str) -> list[Quantity]:
             dim = "id"
         else:
             dim = "count"
-        bound = ("min" if pre in _LOWER or m.group("plus") else
-                 "max" if pre in _UPPER else "approx" if pre in _APPROX else "eq")
+        bound = ("min" if pre in ("at least", "upwards of") or m.group("plus") else
+                 "gt" if pre in _LOWER else
+                 "max" if pre in ("at most", "up to") else
+                 "lt" if pre in _UPPER else "approx" if pre in _APPROX else "eq")
         out.append(Quantity(value * scale, step * scale / 2, dim, bound,
                             _context(text, m.start(), m.end()), m.group(0).strip()))
     for a, b in versions:
@@ -175,16 +181,39 @@ def quantities(text: str) -> list[Quantity]:
     return out
 
 
-def _satisfies(claim: Quantity, q: Quantity) -> bool:
+def _interval(q: Quantity, *, claim: bool):
+    """Endpoints and inclusivity. A rounded claim can use more precise evidence."""
+    v = q.value
+    if q.bound in ("gt", "min"):
+        return v, float("inf"), q.bound == "min", False
+    if q.bound in ("lt", "max"):
+        return -float("inf"), v, False, q.bound == "max"
+    if q.bound == "approx":
+        radius = abs(v) * 0.1
+        return v - radius, v + radius, True, True
+    if claim and q.bound == "eq":
+        return v - q.tol, v + q.tol, False, False
+    return v, v, True, True
+
+
+def _compare(claim: Quantity, evidence: Quantity) -> str:
     if claim.dim == "id":
-        return claim.raw.lower().lstrip("v") == q.raw.lower().lstrip("v")
-    lo, hi = q.value - q.tol, q.value + q.tol  # what the quote's number may really be
-    if claim.bound == "min":
-        return lo >= claim.value - claim.tol
-    if claim.bound == "max":
-        return hi <= claim.value + claim.tol
-    slack = claim.tol + (0.1 * abs(claim.value) if claim.bound == "approx" else 0)
-    return hi >= claim.value - slack and lo <= claim.value + slack
+        same = claim.raw.lower().lstrip("v") == evidence.raw.lower().lstrip("v")
+        return "supported" if same else "not_enough_info"
+
+    # Only a more precise point measurement can justify rounding. Never
+    # expand a source bound into an exact measurement at its endpoint.
+    rounded = evidence.bound == "eq" and evidence.tol < claim.tol
+    lo, hi, left, right = _interval(claim, claim=rounded)
+    a, b, include_a, include_b = _interval(evidence, claim=False)
+    inside_left = a > lo or (a == lo and (left or not include_a))
+    inside_right = b < hi or (b == hi and (right or not include_b))
+    if inside_left and inside_right:
+        return "supported"
+    if (b < lo or a > hi or (b == lo and not (include_b and left))
+            or (a == hi and not (include_a and right))):
+        return "contradicted"
+    return "not_enough_info"
 
 
 def check_numbers(claim_text: str, quote: str) -> dict:
@@ -215,9 +244,10 @@ def check_numbers(claim_text: str, quote: str) -> dict:
         same_dim = [q for q in quote_qs if q.dim == c.dim]
         about_same = [q for q in same_dim if not c.context or not q.context
                       or c.context & q.context]
-        if any(_satisfies(c, q) for q in same_dim):
+        outcomes = {_compare(c, q) for q in about_same}
+        if "supported" in outcomes:
             continue
-        if not about_same or c.dim == "id":
+        if not outcomes or "not_enough_info" in outcomes:
             verdict = "not_enough_info"
             notes.append(f"'{c.raw}': the quote doesn't establish this number")
         else:

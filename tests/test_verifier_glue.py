@@ -142,3 +142,25 @@ def test_badges_use_the_worst_claim_and_tolerate_both_shapes():
               {"claim_id": "c3", "verdict": "supported"}]
     assert sentence_badges(sentences, claims) == {"s1": "not_enough_info",
                                                   "s2": "contradicted", "c3": "supported"}
+
+
+@pytest.mark.parametrize("claim,quote,expected", [
+    ("10 users", "11 users", "contradicted"),
+    ("90% accuracy", "89% accuracy", "contradicted"),
+    ("90% accuracy", "90% battery capacity", "not_enough_info"),
+    ("90% accuracy", "72% accuracy. 90% retention.", "contradicted"),
+    ("90% accuracy", "72% accuracy and 90% retention", "contradicted"),
+    ("-5% growth", "+5% growth", "contradicted"),
+    ("−5% growth", "5% growth", "contradicted"),
+    ("100 users", "up to 100 users", "not_enough_info"),
+    ("over 100 users", "100 users", "contradicted"),
+    ("under 5 seconds", "5 seconds", "contradicted"),
+    ("over 100 users", "at least 100 users", "not_enough_info"),
+    ("at least 100 users", "over 100 users", "supported"),
+    ("100 users", "over 100 users", "contradicted"),
+    ("90% accuracy", "about 90% accuracy", "not_enough_info"),
+    ("100 users", "at least 101 users", "contradicted"),
+    ("2 minutes", "120 seconds", "supported"),
+])
+def test_numeric_evidence(claim, quote, expected):
+    assert check_numbers(claim, quote)["verdict"] == expected
