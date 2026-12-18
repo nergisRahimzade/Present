@@ -89,8 +89,8 @@ def _first_sentence(text: str) -> str:
 def _why_failed(claims: list[dict]) -> dict:
     """One claim-like dict for a sentence the verifier may have split into several claims:
     the failed claims' verdicts and reasons, and the first chunk any of them quoted."""
-    if len(claims) == 1:
-        return claims[0]
+    if len(claims) <= 1:
+        return claims[0] if claims else {}
     failed = [c for c in claims if c.get("verdict") != "supported"] or claims
     return {
         "verdict": ", ".join(sorted({c.get("verdict") or "?" for c in failed})),
@@ -135,16 +135,24 @@ async def write_draft(ctx: Context, job_id: str) -> None:
 
 
 async def write_fix(job_id: str, failed: list[str]) -> None:
+    """Rewrite the sentences behind the failed claims (FixRequest.failed_claim_ids).
+
+    The verifier sends atomic claim ids (v1-c2-c1); each claim row names its
+    sentence_id. A bare sentence id (the keyless verifier) also works.
+    """
     await jobstore.status(job_id, "fixing")
     scripts = await jobstore.get(job_id, "scripts")
     current = scripts[-1]
+    wanted = set(failed)
     by_sentence: dict[str, list[dict]] = {}
     for c in await jobstore.get(job_id, "claims"):
-        by_sentence.setdefault(c.get("sentence_id") or c["claim_id"], []).append(c)
+        if c["claim_id"] in wanted:
+            by_sentence.setdefault(c.get("sentence_id") or c["claim_id"], []).append(c)
+    targets = set(by_sentence) | wanted
     chunks_by_id = {c["chunk_id"]: c for c in await jobstore.get(job_id, "chunks")}
     new_sentences, rewritten = [], []
     for s in current["sentences"]:
-        if s["claim_id"] in failed:
+        if s["claim_id"] in targets:
             claim = _why_failed(by_sentence.get(s["claim_id"], []))
             text = await rewrite(s["text"], claim, chunks_by_id)
             rewritten.append(s["claim_id"])
