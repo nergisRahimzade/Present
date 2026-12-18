@@ -7,6 +7,9 @@ not_enough_info, and quote must be copied exactly from the evidence.
 Claims are judged in batches of 5, one LLM call per batch, batches in parallel.
 Code, not the LLM, decides which claims get a verdict: every claim sent comes
 back with exactly one Judgment, in the order it was sent.
+
+judge_with_quote_check() adds the Layer 4 quote check: a claim whose quote isn't
+in its chunk is judged once more, and a second failure makes it unverifiable.
 """
 
 from __future__ import annotations
@@ -16,7 +19,8 @@ from collections.abc import Mapping
 
 from pydantic import BaseModel
 
-from models import Chunk, Claim, JudgeVerdict, Judgment, StructuredLLM
+from checks import check_quote
+from models import CheckResult, Chunk, Claim, JudgeVerdict, Judgment, StructuredLLM
 
 BATCH_SIZE = 5
 MAX_PARALLEL_CALLS = 4
@@ -59,7 +63,9 @@ def evidence_from_all_chunks(claims: list[Claim], chunks: list[Chunk]) -> dict[s
     return {claim.claim_id: chunks for claim in claims}
 
 
-def _prompt(claims: list[Claim], evidence: Mapping[str, list[Chunk]]) -> str:
+def _prompt(
+    claims: list[Claim], evidence: Mapping[str, list[Chunk]], feedback: Mapping[str, str]
+) -> str:
     chunks: dict[str, Chunk] = {}
     for claim in claims:
         for chunk in evidence.get(claim.claim_id, []):
@@ -72,6 +78,11 @@ def _prompt(claims: list[Claim], evidence: Mapping[str, list[Chunk]]) -> str:
         f"- claim_id: {c.claim_id} | type: {c.type} | evidence: "
         f"{', '.join(ch.chunk_id for ch in evidence.get(c.claim_id, [])) or 'none'} | "
         f"text: {c.text}"
+        + (
+            f"\n  YOUR LAST ANSWER WAS REJECTED: {feedback[c.claim_id]}"
+            if c.claim_id in feedback
+            else ""
+        )
         for c in claims
     )
     return f"EVIDENCE\n\n{evidence_block or '(none)'}\n\nCLAIMS\n\n{claim_lines}"
@@ -84,7 +95,10 @@ def _clean(raw: _RawJudgment) -> Judgment:
 
 
 async def _judge_batch(
-    claims: list[Claim], evidence: Mapping[str, list[Chunk]], llm: StructuredLLM
+    claims: list[Claim],
+    evidence: Mapping[str, list[Chunk]],
+    llm: StructuredLLM,
+    feedback: Mapping[str, str],
 ) -> dict[str, Judgment]:
     """One LLM call, plus one more for any claims the first reply left out."""
     found: dict[str, Judgment] = {}
@@ -93,7 +107,9 @@ async def _judge_batch(
         if not missing:
             break
         wanted = {c.claim_id for c in missing}
-        output = await llm.structured(_prompt(missing, evidence), _JudgeOutput, system=SYSTEM)
+        output = await llm.structured(
+            _prompt(missing, evidence, feedback), _JudgeOutput, system=SYSTEM
+        )
         for raw in output.judgments:
             # Ignore claim ids we didn't ask about; the first answer for a claim wins.
             if raw.claim_id in wanted and raw.claim_id not in found:
@@ -102,9 +118,14 @@ async def _judge_batch(
 
 
 async def judge_claims(
-    claims: list[Claim], evidence: Mapping[str, list[Chunk]], llm: StructuredLLM
+    claims: list[Claim],
+    evidence: Mapping[str, list[Chunk]],
+    llm: StructuredLLM,
+    feedback: Mapping[str, str] | None = None,
 ) -> list[Judgment]:
     """Judge every claim against its evidence chunks (evidence is keyed by claim_id).
+
+    feedback, keyed by claim_id, tells the judge why its last answer was rejected.
 
     A claim the judge never answers ends up unverifiable. An LLM error is raised,
     not hidden, so the agent can report the step as failed.
@@ -114,7 +135,7 @@ async def judge_claims(
 
     async def run(batch: list[Claim]) -> dict[str, Judgment]:
         async with limit:
-            return await _judge_batch(batch, evidence, llm)
+            return await _judge_batch(batch, evidence, llm, feedback or {})
 
     found: dict[str, Judgment] = {}
     for result in await asyncio.gather(*(run(b) for b in batches)):
@@ -129,3 +150,62 @@ async def judge_claims(
         )
         for c in claims
     ]
+
+
+def _apply_quote_check(judgment: Judgment, evidence: Mapping[str, list[Chunk]]) -> Judgment:
+    """Record the check; on success, replace the quote with the source's own text."""
+    result = check_quote(judgment, evidence)
+    checks = [
+        *judgment.checks,
+        CheckResult(name="quote", passed=result.passed, detail=result.detail),
+    ]
+    update: dict = {"checks": checks}
+    if result.passed and result.source_text:
+        update["quote"] = result.source_text
+    return judgment.model_copy(update=update)
+
+
+async def judge_with_quote_check(
+    claims: list[Claim], evidence: Mapping[str, list[Chunk]], llm: StructuredLLM
+) -> list[Judgment]:
+    """Judge, check every quote, re-judge failed claims once, then give up on them.
+
+    Each judgment's checks list keeps every quote check, failed ones included, so
+    the website can count the evidence the verifier rejected.
+    """
+    judgments = [_apply_quote_check(j, evidence) for j in await judge_claims(claims, evidence, llm)]
+
+    failed = {j.claim_id: j for j in judgments if not j.checks[-1].passed}
+    if not failed:
+        return judgments
+
+    feedback = {
+        cid: f"quote {j.quote!r} from chunk {j.chunk_id!r} was rejected: {j.checks[-1].detail}. "
+        "Copy the quote exactly from one evidence chunk, or answer not_enough_info."
+        for cid, j in failed.items()
+    }
+    retry_claims = [c for c in claims if c.claim_id in failed]
+    retried = {
+        j.claim_id: _apply_quote_check(
+            j.model_copy(update={"checks": failed[j.claim_id].checks}), evidence
+        )
+        for j in await judge_claims(retry_claims, evidence, llm, feedback)
+    }
+
+    final: list[Judgment] = []
+    for j in judgments:
+        again = retried.get(j.claim_id)
+        if again is None:
+            final.append(j)
+        elif again.checks[-1].passed:
+            final.append(again)
+        else:
+            final.append(
+                Judgment(
+                    claim_id=j.claim_id,
+                    verdict="unverifiable",
+                    reasoning="The judge's quote failed the quote check twice.",
+                    checks=again.checks,
+                )
+            )
+    return final

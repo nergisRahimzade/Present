@@ -3,7 +3,10 @@ name = "pitch-verifier"
 version = "0.1.0"
 description = "Pitch Verifier: a Fetch.ai agent built with fetch-hackkit"
 requires-python = ">=3.11"
-dependencies = ["fetch-hackkit[mcp]>=0.2.0"]
+dependencies = [
+    "fetch-hackkit[mcp]>=0.2.0",
+    "rapidfuzz>=4.0.1",
+]
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.8"]

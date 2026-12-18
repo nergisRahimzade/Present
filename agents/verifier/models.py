@@ -44,6 +44,14 @@ class Chunk(BaseModel):
     text: str
 
 
+class CheckResult(BaseModel):
+    """One code check run on a judgment (job store: claims.checks[])."""
+
+    name: str  # e.g. "quote"
+    passed: bool
+    detail: str = ""
+
+
 class Judgment(BaseModel):
     """The verdict on one claim, with the quote that backs it (job store: claims)."""
 
@@ -52,6 +60,7 @@ class Judgment(BaseModel):
     quote: str = ""  # copied exactly from the chunk; empty for not_enough_info
     chunk_id: str | None = None  # the chunk the quote comes from
     reasoning: str = ""
+    checks: list[CheckResult] = []
 
 
 class StructuredLLM(Protocol):

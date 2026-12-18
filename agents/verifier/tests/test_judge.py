@@ -77,6 +77,7 @@ async def test_every_claim_gets_one_valid_judgment_in_order() -> None:
             "quote",
             "chunk_id",
             "reasoning",
+            "checks",
         }
 
 
