@@ -141,3 +141,11 @@ Two entry points, no extra chat handler:
 
 For ASI:One to find it, the agent must run in mailbox mode with its Agentverse profile
 (`docs/agents/verifier.md`) published; see `docs/MARKETPLACE.md`.
+
+## Live agent
+
+- Address `agent1qvxtuwej58zdn8htcye2x4ckzeltpyq3neh8a567s055tnx6pwygsv86rc8`, handle `@present-verifier`.
+  The submitted template agent is still `@coby-verifier` (`agents/verifier/README.md`); which one the
+  submission uses is an open question for the team.
+- Kept online with `scripts/keep_verifier_running.py` (restarts it if it stops) and, on Windows,
+  `scripts/install_verifier_task.ps1` (starts it at logon). 24/7 options: `docs/DEPLOY.md`, "Always on".

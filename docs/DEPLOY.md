@@ -76,3 +76,23 @@ same agents on laptops.
 
 The job store has no auth, so with B anyone who finds the URL can write to it. Acceptable for
 the demo; add a shared token header if it stays up.
+
+## 4. Always on
+
+An agent is reachable on ASI:One only while its process is running and connected to its
+Agentverse mailbox. Messages sent while it is down wait in the mailbox and are answered when it
+comes back. Two ways to keep it up:
+
+**On a laptop (while it is on).** `scripts/keep_verifier_running.py` runs the Verifier in mailbox
+mode and restarts it when it exits (5 s, doubling to 5 min). On Windows,
+`scripts/install_verifier_task.ps1` makes it a scheduled task that starts at logon with no window;
+`-Uninstall` removes it. Log: `logs/verifier-always-on.log`. Stop any other copy of the same seed
+first, here or on the backend.
+
+**24/7 (backend on Render, option A in step 3).** Free web services sleep after 15 min with no
+*incoming* HTTP request. The mailbox client only makes outgoing calls, so it does not keep the
+service awake, and a sleeping agent answers ASI:One only once something wakes it. Either:
+- have an uptime monitor (e.g. UptimeRobot or cron-job.org, free) `GET /health` every 10 min, or
+- use a paid instance, which never sleeps.
+
+Check the free tier's monthly instance hours cover one service running all month.
