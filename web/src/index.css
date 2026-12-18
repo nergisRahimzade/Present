@@ -1,5 +1,6 @@
 @import 'tailwindcss';
 @import '@fontsource-variable/fraunces';
+@import '@fontsource-variable/caveat';
 @import '@fontsource/ibm-plex-sans/400.css';
 @import '@fontsource/ibm-plex-sans/500.css';
 @import '@fontsource/ibm-plex-sans/600.css';
@@ -13,6 +14,7 @@
 */
 @theme {
   --font-display: 'Fraunces Variable', Georgia, serif;
+  --font-hand: 'Caveat Variable', 'Bradley Hand', cursive; /* headings: handwritten, like the intro's pen */
   --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
 
@@ -128,9 +130,10 @@ html.intro-playing .pop-in { animation-play-state: paused; }
 .slot {
   position: relative;
   display: inline-block;
-  height: 1.18em;
+  height: 1.25em;
   overflow: hidden;
   vertical-align: bottom;
+  margin-right: -0.12em; /* the extra room sits under the full stop, not as a gap */
   transition: width 0.28s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 .slot > b {

@@ -98,7 +98,7 @@ export function Intro() {
         <canvas ref={fx} className="pointer-events-none absolute inset-0 size-full" />
       </div>
       <div className={`intro-mark pointer-events-none absolute inset-x-0 bottom-[6vh] text-center ${mark ? 'on' : 'invisible'}`}>
-        <p ref={word} className="inline-block font-display text-6xl font-semibold tracking-tight sm:text-7xl">Present</p>
+        <p ref={word} className="inline-block font-hand text-7xl leading-none font-semibold sm:text-8xl">Present</p>
         <p className={`mt-2 text-roast transition-opacity duration-300 ${leaving ? 'opacity-0' : ''}`}>
           A pitch where every claim comes <i className="font-display text-lg text-wine">with a receipt.</i>
         </p>
