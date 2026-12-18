@@ -8,10 +8,10 @@ export const VERDICTS = {
 }
 
 export const AGENT_INFO = {
-  scraper: { name: 'Scraper + Cleaner', station: 'Grinder' },
-  pitch: { name: 'Pitch agent', station: 'Brewer' },
-  verifier: { name: 'Verifier', station: 'Taster' },
-  tts: { name: 'TTS (bought)', station: 'Pass' },
+  scraper: { name: 'Scraper + Cleaner', station: 'gathers' },
+  pitch: { name: 'Pitch agent', station: 'wraps' },
+  verifier: { name: 'Verifier', station: 'checks' },
+  tts: { name: 'TTS (bought)', station: 'delivers' },
 }
 
-AGENT_INFO.persona = { name: 'Persona voter (bought)', station: 'Regular' }
+AGENT_INFO.persona = { name: 'Persona voter (bought)', station: 'votes' }
