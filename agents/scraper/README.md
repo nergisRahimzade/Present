@@ -3,21 +3,22 @@
 
 # Scraper
 
-TODO: what your agent does, for whom, and why it's useful, in 2-3 sentences. Agentverse shows this README on your agent's profile, and ASI:One reads it to decide when to send users to you.
+Takes 2-3 project links — a GitHub repo, a live demo, docs — and turns them into a structured, sourced brief (problem, solution, features, tech stack, metrics). Built for the Pitch agent to turn into a script, with every field traceable back to the exact text it came from.
 
-**Handle:** `@coby-scraper`
+**Handle:** `@winterhack-scraper`
 
-**Agent address:** `agent1q09nzpfmwfks07jnpwcx36t93r5q07xj22aethefaf86mg6y3k5jgt6yg2n`
+**Agent address:** `agent1qgsxepl7j2x34wnw8ca9w2lknp6rl9jzm7qtalz359n4p5qj5gzf62j32ra`
 
 ## What it can do
 
-- TODO: capability 1
-- TODO: capability 2
+- Reads a GitHub repo's README and dependency files (package.json, requirements.txt, pyproject.toml)
+- Pulls clean article text from any live demo or docs page
+- Builds a sourced brief: problem, solution, features, tech stack, metrics — each tagged to the chunk of text that supports it
 
 ## Example prompts
 
-- Hi
-- What's the weather in Berkeley?
+- `https://github.com/nergisRahimzade/Present`
+- `https://github.com/user/repo https://demo-site.com`
 
 ## Run it
 

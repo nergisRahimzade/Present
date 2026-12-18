@@ -125,3 +125,82 @@ def test_internal_writes_need_the_token(client):
         assert client.post(path, json=body).status_code == 401, path
         ok = client.post(path, json=body, headers={"X-Jobstore-Token": "s3cret-test-token"})
         assert ok.status_code == 200, path
+
+
+class _FakeAgent:
+    """A local HTTP server on an agent's port that answers every request with one
+    fixed status and headers, like a crashed or wrong process holding the port."""
+
+    def __init__(self, status: int, headers: dict | None = None):
+        import http.server
+        import threading
+
+        outer = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def _reply(self):
+                self.send_response(outer.status)
+                for k, v in (outer.headers or {}).items():
+                    self.send_header(k, v)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            do_GET = do_HEAD = do_POST = _reply
+
+            def log_message(self, *a):
+                pass
+
+        self.status, self.headers = status, headers
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.mark.parametrize("status,headers", [
+    (503, None),                                   # agent says it is unavailable
+    (200, None),                                   # something answers, but no readiness
+    (200, {"x-uagents-status": "not-ready"}),      # uAgents: address not hosted here
+])
+def test_health_is_down_unless_the_agent_is_really_ready(client, monkeypatch, status, headers):
+    import shared.config
+    import store.main
+
+    fake = _FakeAgent(status, headers)
+    try:
+        monkeypatch.setitem(shared.config.PORTS, "pitch", fake.port)
+        monkeypatch.setattr(store.main, "HEALTH_AGENTS", ["pitch"])
+        r = client.get("/health")
+        assert r.status_code == 503 and r.json() == {"ok": False, "agents": {"pitch": "down"}}
+    finally:
+        fake.close()
+
+
+def test_health_ok_when_the_probe_says_ready(client, monkeypatch):
+    import shared.config
+    import store.main
+
+    fake = _FakeAgent(200, {"x-uagents-status": "ready"})
+    try:
+        monkeypatch.setitem(shared.config.PORTS, "pitch", fake.port)
+        monkeypatch.setattr(store.main, "HEALTH_AGENTS", ["pitch"])
+        r = client.get("/health")
+        assert r.status_code == 200 and r.json()["agents"] == {"pitch": "ready"}
+    finally:
+        fake.close()
+
+
+def test_public_deploy_refuses_to_start_without_token(tmp_path):
+    env = _env(tmp_path, RENDER="true")
+    env.pop("JOBSTORE_TOKEN", None)
+    proc = _start(env)
+    try:
+        out, _ = proc.communicate(timeout=30)
+        assert proc.returncode != 0
+        assert "JOBSTORE_TOKEN" in out
+        assert "ready on" not in out  # no agent was started
+    finally:
+        _stop(proc)

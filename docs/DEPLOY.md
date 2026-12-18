@@ -17,12 +17,14 @@ Job store + the four pipeline agents in one container (they talk over localhost)
 | Env vars | `ASI_ONE_API_KEY`, `GITHUB_TOKEN`, `JOBSTORE_TOKEN` (any long random string), `AGENT_MODE=local` (see step 3 for `mailbox`) |
 
 `scripts/start_server.sh` runs a supervisor (`scripts/run_server.py`):
-- the job store only starts once all four agents answer on their ports; if one exits or isn't
+- the job store only starts once all four agents pass the uAgents readiness probe for their own
+  address (`HEAD /submit` → `x-uagents-status: ready`; a 503 or any other answer is not ready); if one exits or isn't
   ready within `READY_TIMEOUT_SEC` (60 s), the deploy fails instead of looking healthy;
-- `/health` returns `{"ok": true, "agents": {...}}` only while every agent answers, and 503 otherwise;
+- `/health` returns `{"ok": true, "agents": {...}}` only while every agent passes that probe, and 503 otherwise;
 - if any process dies later, the service exits so Render restarts it.
 
-**Writes are protected:** with `JOBSTORE_TOKEN` set, every internal write route (`POST /jobs/{id}/...`)
+**Writes are protected:** on Render (or with `PUBLIC_DEPLOY=1`) the service refuses to start
+without `JOBSTORE_TOKEN`. With it set, every internal write route (`POST /jobs/{id}/...`)
 needs the header `X-Jobstore-Token`. The agents send it automatically. The website only uses
 `POST /jobs` and GETs, which stay open. Set the same token anywhere agents run outside this container.
 

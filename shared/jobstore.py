@@ -44,6 +44,25 @@ async def event(job_id: str, agent: str, message: str, level: str = "info"):
                       json={"agent": agent, "message": message, "level": level})
 
 
+class SendFailed(RuntimeError):
+    pass
+
+
+async def send_next(ctx, to: str, msg) -> None:
+    """Send a pipeline message to one of our agents and raise if it can't be delivered.
+
+    The caller's `except` then marks the job failed, naming who couldn't be reached.
+    In mailbox mode "sent" (queued at Agentverse) counts as success.
+    """
+    from uagents_core.types import DeliveryStatus
+
+    from shared.config import address_for
+
+    status = await ctx.send(address_for(to), msg)
+    if status is not None and status.status == DeliveryStatus.FAILED:
+        raise SendFailed(f"could not reach the {to} agent ({status.detail})")
+
+
 async def fail(job_id: str, agent: str, exc: BaseException):
     """Mark the job failed and record why. Never raises."""
     detail = f"{type(exc).__name__}: {exc}"

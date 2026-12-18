@@ -1,8 +1,11 @@
 """Supervisor for the one-container backend (used by scripts/start_server.sh).
 
 1. Starts the four pipeline agents.
-2. Waits until each one answers on its port (READY_TIMEOUT_SEC, default 60).
-   If one exits or never answers, everything is stopped and this exits 1,
+0. On a public deploy (RENDER or PUBLIC_DEPLOY=1 set) refuses to start without
+   JOBSTORE_TOKEN, so the job store's internal write routes are never left open.
+2. Waits until each one passes the uAgents readiness probe for its own address
+   (shared/readiness.py; READY_TIMEOUT_SEC, default 60). If one exits or never
+   becomes ready, everything is stopped and this exits 1,
    so the host (e.g. Render) shows a failed deploy instead of a healthy one.
 3. Starts the job store on $PORT with HEALTH_AGENTS set, so /health reports
    every agent and returns 503 if one is not answering.
@@ -19,12 +22,11 @@ import sys
 import time
 from pathlib import Path
 
-import httpx
-
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from shared.config import PORTS  # noqa: E402
+from shared.readiness import agent_ready  # noqa: E402
 
 PY = os.getenv("PYTHON", sys.executable)
 AGENTS = ["scraper", "pitch", "verifier", "tts"]
@@ -44,15 +46,16 @@ def stop_all(code: int) -> None:
     sys.exit(code)
 
 
-def answers(port: int) -> bool:
-    try:
-        httpx.get(f"http://127.0.0.1:{port}/", timeout=1)
-        return True
-    except httpx.HTTPError:
-        return False
+def public_deploy() -> bool:
+    return bool(os.getenv("RENDER")) or os.getenv("PUBLIC_DEPLOY", "") == "1"
 
 
 def main() -> None:
+    if public_deploy() and not os.getenv("JOBSTORE_TOKEN", "").strip():
+        print("[supervisor] public deploy without JOBSTORE_TOKEN: the job store's internal "
+              "write routes would be open to anyone. Set JOBSTORE_TOKEN (any long random "
+              "string) and redeploy.", flush=True)
+        sys.exit(1)
     port = os.getenv("PORT", "8000")
     os.environ.setdefault("JOBSTORE_URL", f"http://127.0.0.1:{port}")
     signal.signal(signal.SIGTERM, lambda *_: stop_all(0))
@@ -69,7 +72,7 @@ def main() -> None:
                 print(f"[supervisor] {a} agent exited during startup "
                       f"(code {procs[a].returncode}); stopping.", flush=True)
                 stop_all(1)
-            if answers(PORTS[a]):
+            if agent_ready(a):
                 waiting.discard(a)
                 print(f"[supervisor] {a} agent ready on :{PORTS[a]}", flush=True)
         if waiting and time.time() > deadline:

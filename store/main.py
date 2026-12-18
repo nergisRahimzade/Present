@@ -15,10 +15,12 @@ Run: uvicorn store.main:app --port 8000   (from the repo root)
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import os
 import re
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Literal
@@ -86,23 +88,57 @@ async def _send_to_scraper(job_id: str, body: dict) -> None:
         db.set_status(job_id, "failed", error=msg)
 
 
+# A stage that makes no progress (no status change, no event) for this long is
+# marked failed, naming the agent that should have been working on it.
+STAGE_TIMEOUT_SEC = float(os.getenv("STAGE_TIMEOUT_SEC", "300"))
+WATCHDOG_INTERVAL_SEC = float(os.getenv("WATCHDOG_INTERVAL_SEC", "10"))
+STAGE_OWNER = {"created": "scraper", "scraping": "scraper", "writing": "pitch", "fixing": "pitch",
+               "verifying": "verifier", "tts": "tts"}
+
+
+def fail_stale_jobs(now: float | None = None) -> list[str]:
+    now = now or time.time()
+    failed = []
+    for job in db.stale_jobs(now - STAGE_TIMEOUT_SEC):
+        agent = STAGE_OWNER.get(job["status"], "pipeline")
+        msg = (f"no progress for {int(now - job['updated_at'])} s while '{job['status']}'; "
+               f"is the {agent} agent running?")
+        # atomic: only if the job is still in that stage and untouched since we looked
+        if db.fail_if_unchanged(job["job_id"], job["status"], job["updated_at"],
+                                f"{agent}: {msg}"):
+            db.add_event(job["job_id"], agent, msg, level="error")
+            failed.append(job["job_id"])
+    return failed
+
+
+async def _watchdog():
+    while True:
+        await asyncio.sleep(WATCHDOG_INTERVAL_SEC)
+        try:
+            fail_stale_jobs()
+        except Exception:  # never let the watchdog die
+            pass
+
+
+@app.on_event("startup")
+async def _start_watchdog():
+    app.state.watchdog = asyncio.create_task(_watchdog())
+
+
 HEALTH_AGENTS = [a for a in os.getenv("HEALTH_AGENTS", "").split(",") if a]
 
 
 @app.get("/health")
 async def health():
-    """ok only if every agent in HEALTH_AGENTS answers on its port (503 otherwise).
+    """ok only if every agent in HEALTH_AGENTS passes the uAgents readiness probe
+    for its own address (503 otherwise). Any other answer, a 503 included, is "down".
     Set by scripts/run_server.py; empty means only the store itself is checked."""
-    from shared.config import PORTS
+    from shared.readiness import agent_ready_async
 
     agents = {}
     async with httpx.AsyncClient(timeout=2) as client:
         for a in HEALTH_AGENTS:
-            try:
-                await client.get(f"http://127.0.0.1:{PORTS[a]}/")
-                agents[a] = "ready"
-            except (httpx.HTTPError, KeyError):
-                agents[a] = "down"
+            agents[a] = "ready" if await agent_ready_async(client, a) else "down"
     ok = all(v == "ready" for v in agents.values())
     return JSONResponse({"ok": ok, "agents": agents}, status_code=200 if ok else 503)
 
@@ -157,27 +193,52 @@ def _warnings(job_id: str) -> list[dict]:
     return out
 
 
+def _sid(item: dict) -> str:
+    return item.get("sentence_id") or item["claim_id"]
+
+
+def _current_claims(rows: list[dict], script: dict | None) -> list[dict]:
+    """Claims that describe the sentences as they read in the latest script.
+
+    Per sentence, only the newest verified version counts, and a sentence that
+    was rewritten in this script version shows only claims from this version
+    (never the old text's verdicts).
+    """
+    if not script:
+        return []
+    version = script["version"]
+    live = {_sid(s) for s in script["sentences"]}
+    rewritten = set(script.get("rewritten") or [])
+    by_sentence: dict[str, list[dict]] = {}
+    for c in rows:
+        sid = _sid(c)
+        if sid not in live or (sid in rewritten and c["version"] != version):
+            continue
+        by_sentence.setdefault(sid, []).append(c)
+    out = []
+    for sid, items in by_sentence.items():
+        newest = max(c["version"] for c in items)
+        out += [{**c, "sentence_id": sid} for c in items if c["version"] == newest]
+    return sorted(out, key=lambda c: (c["sentence_id"], c["claim_id"]))
+
+
 @app.get("/jobs/{job_id}")
 def get_job(job_id: str, request: Request):
     """Everything the results page needs, in one response.
 
-    One sentence = one claim in this pipeline, so sentence_id == claim_id.
+    A sentence can have several atomic claims (claim.sentence_id). Older writers
+    that send one claim per sentence without sentence_id still work: the
+    claim_id is used as the sentence_id.
     """
     job = _require(job_id)
     scripts = db.scripts(job_id)
-    latest = {}
-    for c in db.claims(job_id):  # keep the newest version of each claim
-        latest[c["claim_id"]] = c
     reports = db.reports(job_id)
     outputs = db.outputs(job_id)
     script = scripts[-1] if scripts else None
+    claims = _current_claims(db.claims(job_id), script)
     if script:
-        script = {**script, "sentences": [{**s, "sentence_id": s["claim_id"]}
+        script = {**script, "sentences": [{**s, "sentence_id": _sid(s)}
                                           for s in script["sentences"]]}
-        live = {s["claim_id"] for s in script["sentences"]}
-        latest = {k: v for k, v in latest.items() if k in live}
-    claims = [{**c, "sentence_id": c["claim_id"], "type": c.get("type"),
-               "confidence": c.get("confidence")} for c in latest.values()]
     chunks = {c["chunk_id"]: c for c in db.chunks(job_id)}
     sources = {cid: {"url": chunks[cid]["url"], "text": chunks[cid]["text"]}
                for cid in {c["chunk_id"] for c in claims} if cid in chunks}
@@ -213,8 +274,8 @@ def get_job(job_id: str, request: Request):
 @app.post("/jobs/{job_id}/status", dependencies=[Depends(require_token)])
 def set_status(job_id: str, body: StatusIn):
     _require(job_id)
-    db.set_status(job_id, body.status, body.error)
-    return {"ok": True}
+    changed = db.set_status(job_id, body.status, body.error)
+    return {"ok": True, "changed": changed}
 
 
 @app.post("/jobs/{job_id}/angle", dependencies=[Depends(require_token)])

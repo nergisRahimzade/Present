@@ -21,7 +21,7 @@ from shared import jobstore, llm
 from shared import bought
 from shared.bought import BoughtChat
 from shared.chat_entry import pipeline_reply
-from shared.config import address_for, make_agent
+from shared.config import make_agent
 from shared.messages import BriefReady, DraftReady, FixRequest
 
 agent = make_agent("pitch")
@@ -144,7 +144,7 @@ async def write_fix(job_id: str, failed: list[str]) -> None:
 async def on_brief(ctx: Context, sender: str, msg: BriefReady):
     try:
         await write_draft(ctx, msg.job_id)
-        await ctx.send(address_for("verifier"), DraftReady(job_id=msg.job_id, version=1))
+        await jobstore.send_next(ctx, "verifier", DraftReady(job_id=msg.job_id, version=1))
     except Exception as exc:
         ctx.logger.exception("draft failed")
         await jobstore.fail(msg.job_id, NAME, exc)
@@ -154,7 +154,7 @@ async def on_brief(ctx: Context, sender: str, msg: BriefReady):
 async def on_fix(ctx: Context, sender: str, msg: FixRequest):
     try:
         await write_fix(msg.job_id, msg.failed_claim_ids)
-        await ctx.send(address_for("verifier"), DraftReady(job_id=msg.job_id, version=2))
+        await jobstore.send_next(ctx, "verifier", DraftReady(job_id=msg.job_id, version=2))
     except Exception as exc:
         ctx.logger.exception("fix failed")
         await jobstore.fail(msg.job_id, NAME, exc)
