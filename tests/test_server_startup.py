@@ -81,12 +81,16 @@ def test_good_start_reports_every_agent_ready_and_restarts_on_crash(tmp_path):
         assert body and body["ok"] and set(body["agents"]) == {"scraper", "pitch",
                                                                "verifier", "tts"}
         # an agent dying later takes the whole service down, so the host restarts it
-        pid = subprocess.run(["pgrep", "-f", "agents.pitch_agent"], capture_output=True,
-                             text=True).stdout.split()
-        assert pid
+        # only this service's pitch agent (its process group), never another run's
+        pid = subprocess.run(["pgrep", "-g", str(proc.pid), "-f", "agents.pitch_agent"],
+                             capture_output=True, text=True).stdout.split()
+        assert len(pid) == 1, pid
         os.kill(int(pid[0]), 9)
-        proc.wait(timeout=30)
-        assert proc.returncode != 0
+        try:
+            proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            pytest.fail("service kept running after its pitch agent died")
+        assert proc.returncode != 0, proc.stdout.read()
     finally:
         _stop(proc)
 
