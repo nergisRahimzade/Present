@@ -105,6 +105,18 @@ def add_event(job_id: str, agent: str, message: str, level: str = "info") -> Non
             "INSERT INTO events (job_id, ts, agent, level, message) VALUES (?,?,?,?,?)",
             (job_id, time.time(), agent, level, message),
         )
+        # an event is a heartbeat: the stage is still making progress
+        c.execute("UPDATE jobs SET updated_at=? WHERE job_id=?", (time.time(), job_id))
+
+
+def stale_jobs(older_than: float) -> list[dict]:
+    """Running jobs whose last status change or event is older than `older_than` (epoch)."""
+    with connect() as c:
+        rows = c.execute(
+            "SELECT job_id, status, updated_at FROM jobs "
+            "WHERE status NOT IN ('done', 'failed') AND updated_at < ?", (older_than,)
+        ).fetchall()
+    return [dict(r) for r in rows]
 
 
 def events(job_id: str, after: int = 0) -> list[dict]:
