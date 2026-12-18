@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from dataclasses import dataclass
@@ -63,12 +64,14 @@ async def fetch_webpage(url: str) -> str:
 def chunk_text(url: str, text: str, size: int = 800) -> list[Chunk]:
     """Split text into fixed-size chunks, each tagged with its source and offsets."""
     chunks = []
-    for i, start in enumerate(range(0, len(text), size)):
+    for start in range(0, len(text), size):
         piece = text[start:start + size]
         if not piece.strip():
             continue
+        # Stable across interpreters, with distinct IDs when the evidence changes.
+        identity = f"{url}\0{start}\0{piece}".encode("utf-8")
         chunks.append(Chunk(
-            chunk_id=f"{abs(hash(url))%10000}_{i}",
+            chunk_id=hashlib.sha256(identity).hexdigest()[:24],
             url=url,
             text=piece,
             start_offset=start,
