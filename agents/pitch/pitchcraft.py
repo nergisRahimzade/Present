@@ -54,8 +54,108 @@ SHARED_RULES = (
     "Use at most one metaphor. End on a line someone could quote. "
     "Each sentence makes one claim, and every claim must be supported by the brief "
     "or sources: never invent numbers, users, customers, awards or partners. "
+    "Use American English spelling throughout (enrollment, color, organize, center). "
     "Avoid these words and phrases: {banned}."
 )
+
+# British -> American spellings the model slips into. Applied to every sentence after
+# the LLM, so the spoken script and the verifier's input stay consistent.
+_US = {
+    "enrolment": "enrollment",
+    "enrolments": "enrollments",
+    "enrol": "enroll",
+    "enrols": "enrolls",
+    "fulfil": "fulfill",
+    "fulfils": "fulfills",
+    "instalment": "installment",
+    "programme": "program",
+    "programmes": "programs",
+    "centre": "center",
+    "centres": "centers",
+    "licence": "license",
+    "defence": "defense",
+    "offence": "offense",
+    "catalogue": "catalog",
+    "analyse": "analyze",
+    "analysed": "analyzed",
+    "analysing": "analyzing",
+    "travelling": "traveling",
+    "travelled": "traveled",
+    "modelling": "modeling",
+    "labelled": "labeled",
+    "labelling": "labeling",
+    "cancelled": "canceled",
+    "judgement": "judgment",
+    "ageing": "aging",
+    "grey": "gray",
+    "towards": "toward",
+    "whilst": "while",
+    "amongst": "among",
+    "learnt": "learned",
+    "spelt": "spelled",
+}
+for _stem in (
+    "colour",
+    "favour",
+    "behaviour",
+    "honour",
+    "labour",
+    "neighbour",
+    "rumour",
+    "humour",
+    "flavour",
+    "harbour",
+    "endeavour",
+    "savour",
+    "vapour",
+):
+    _us_stem = _stem[:-2] + "r"
+    for _suf in ("", "s", "ed", "ing", "ful", "ite", "ites", "able", "hood"):
+        _US[_stem + _suf] = _us_stem + _suf
+for _stem in (
+    "organis",
+    "recognis",
+    "realis",
+    "optimis",
+    "prioritis",
+    "summaris",
+    "customis",
+    "personalis",
+    "standardis",
+    "minimis",
+    "maximis",
+    "utilis",
+    "visualis",
+    "authoris",
+    "categoris",
+    "emphasis",
+    "apologis",
+    "specialis",
+    "finalis",
+    "digitis",
+    "monetis",
+    "synchronis",
+    "democratis",
+    "localis",
+):
+    _us_stem = _stem[:-1] + "z"
+    for _suf in ("e", "es", "ed", "ing", "ation", "ations", "er", "ers"):
+        _US[_stem + _suf] = _us_stem + _suf
+_US_RE = re.compile(r"\b(" + "|".join(sorted(_US, key=len, reverse=True)) + r")\b", re.IGNORECASE)
+
+
+def americanize(text: str) -> str:
+    """Fix British spellings, keeping the original capitalization."""
+
+    def fix(m: re.Match) -> str:
+        word = m.group(0)
+        us = _US[word.lower()]
+        if word.isupper():
+            return us.upper()
+        return us[0].upper() + us[1:] if word[0].isupper() else us
+
+    return _US_RE.sub(fix, text)
+
 
 AUDIENCE = {
     "judges": "Audience: hackathon judges. Lead with what was actually built and why it "
@@ -89,9 +189,35 @@ _INFORMAL_RE = re.compile(
 _FORMAL_RE = re.compile(r"\b(formal|professional|keynote|serious|corporate)\b", re.IGNORECASE)
 
 
+_CUSTOM_RE = re.compile(
+    r"\b(?:tone|voice|style|vibe)\s+(?:of|like)\s+(?P<a>[^.!?\n]{3,120})"
+    r"|\b(?:speak|talk|sound|write|pitch it|pitch)\s+(?:like|as)\s+(?P<b>[^.!?\n]{3,120})",
+    re.IGNORECASE,
+)
+CUSTOM = "custom:"
+
+
+def custom(description: str) -> str:
+    """A user-described voice, e.g. custom("a 20 year old researcher")."""
+    return CUSTOM + " ".join(description.split())[:120]
+
+
+def detect_custom(text: str) -> str | None:
+    """'I want to speak with the tone of a 20 year old researcher' -> 'custom:a 20 year...'."""
+    m = _CUSTOM_RE.search(text or "")
+    if not m:
+        return None
+    desc = (m.group("a") or m.group("b")).strip().rstrip(",;:")
+    desc = re.split(r"\s+(?:https?://|for\s+(?:investors|judges)\b)", desc)[0].strip()
+    return custom(desc) if len(desc) >= 3 else None
+
+
 def detect_tone(text: str) -> str | None:
-    """'formal' / 'informal' if the text asks for one, else None. Informal wins ties
-    because 'informal' contains 'formal'."""
+    """A custom voice description wins, then 'informal' (which contains 'formal'),
+    then 'formal'. None if the text asks for no voice."""
+    found = detect_custom(text)
+    if found:
+        return found
     if _INFORMAL_RE.search(text or ""):
         return "informal"
     if _FORMAL_RE.search(text or ""):
@@ -101,15 +227,34 @@ def detect_tone(text: str) -> str | None:
 
 def resolve_tone(tone: str | None, audience: str = "judges") -> str:
     """An explicit tone wins; otherwise investors get formal and judges informal."""
-    tone = (tone or "").strip().lower()
-    if tone in TONES:
+    tone = (tone or "").strip()
+    if tone.lower() in TONES:
+        return tone.lower()
+    if tone.lower().startswith(CUSTOM) and len(tone) > len(CUSTOM):
         return tone
     return "formal" if audience == "investors" else "informal"
 
 
+def voice(tone: str) -> dict:
+    """label / temperature / guide for formal, informal or custom:<description>."""
+    if tone in VOICE:
+        return VOICE[tone]
+    desc = tone.removeprefix(CUSTOM)
+    return {
+        "label": f"Custom ({desc})",
+        "temperature": 0.7,
+        "guide": (
+            f"Voice: speak as {desc} would, naturally and in the first person plural. "
+            "Pick up their word choice, rhythm and what they would care about, but do not "
+            "caricature them or pile on slang; it must still sound like a real person "
+            "giving a pitch."
+        ),
+    }
+
+
 def style_prompt(tone: str, audience: str = "judges", angle: str | None = None) -> str:
     parts = [
-        VOICE[tone]["guide"],
+        voice(tone)["guide"],
         AUDIENCE.get(audience, AUDIENCE["judges"]),
         SHARED_RULES.format(banned=", ".join(BANNED)),
     ]
@@ -125,9 +270,13 @@ def banned_hits(sentences: list[str]) -> list[str]:
 
 async def _sentences(prompt: str, tone: str) -> list[str]:
     data = await llm.chat_json(
-        [{"role": "user", "content": prompt}], temperature=VOICE[tone]["temperature"]
+        [{"role": "user", "content": prompt}], temperature=voice(tone)["temperature"]
     )
-    return [s.strip() for s in data.get("sentences", []) if isinstance(s, str) and s.strip()]
+    return [
+        americanize(s.strip())
+        for s in data.get("sentences", [])
+        if isinstance(s, str) and s.strip()
+    ]
 
 
 async def _write(prompt: str, tone: str, n: int) -> list[str]:
@@ -200,13 +349,13 @@ async def rewrite(sentence: str, claim: dict, evidence: str, tone: str = "inform
             "This pitch sentence failed fact-checking. Rewrite it so it only says what the "
             "evidence supports, in the same voice as the rest of the pitch; if nothing fits, "
             "write a short true sentence from the evidence.\n"
-            f"{VOICE[tone]['guide']}\n"
+            f"{voice(tone)['guide']}\n"
             'Reply as JSON: {"sentence": "..."}\n\n'
             f"SENTENCE: {sentence}\nVERDICT: {claim.get('verdict')} - {claim.get('reasoning')}\n"
             f"EVIDENCE: {evidence[:2000]}"
         )
         data = await llm.chat_json([{"role": "user", "content": prompt}], temperature=0.3)
-        return str(data.get("sentence", "")).strip()
+        return americanize(str(data.get("sentence", "")).strip())
     return _first_sentence(evidence) if evidence else ""
 
 

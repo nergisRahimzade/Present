@@ -14,7 +14,7 @@ class JobRequest(Model):
     urls: list[str]
     length_sec: int  # 60 or 180
     audience: str  # "judges" | "investors"
-    tone: str = ""  # "formal" | "informal" | "" (= formal for investors, informal for judges)
+    tone: str = ""  # "formal" | "informal" | "custom:<who>" | "" (= by audience)
 
 
 class BriefReady(Model):
