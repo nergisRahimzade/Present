@@ -12,6 +12,11 @@ from pydantic import BaseModel
 
 ClaimType = Literal["numeric", "tech", "feature", "qualitative"]
 
+# What the LLM judge may answer.
+JudgeVerdict = Literal["supported", "contradicted", "not_enough_info"]
+# What a claim can end with: code checks add mismatch and unverifiable.
+Verdict = Literal["supported", "contradicted", "mismatch", "not_enough_info", "unverifiable"]
+
 M = TypeVar("M", bound=BaseModel)
 
 
@@ -29,6 +34,24 @@ class Claim(BaseModel):
     sentence_id: str
     text: str
     type: ClaimType
+
+
+class Chunk(BaseModel):
+    """A passage of scraped source text (job store: chunks). Extra columns are ignored."""
+
+    chunk_id: str
+    url: str
+    text: str
+
+
+class Judgment(BaseModel):
+    """The verdict on one claim, with the quote that backs it (job store: claims)."""
+
+    claim_id: str
+    verdict: Verdict
+    quote: str = ""  # copied exactly from the chunk; empty for not_enough_info
+    chunk_id: str | None = None  # the chunk the quote comes from
+    reasoning: str = ""
 
 
 class StructuredLLM(Protocol):

@@ -1,13 +1,14 @@
-"""Test helpers: a fake LLM and a sample script."""
+"""Test helpers: a fake LLM, a sample script and sample source chunks."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 
 from pydantic import BaseModel
 
-from models import Sentence
+from models import Chunk, Claim, Sentence
 
 
 class FakeLLM:
@@ -51,6 +52,43 @@ SCRIPT = [
         start=1,
     )
 ]
+
+
+# Source chunks for the judge tests: a README and a dependency file.
+README = "https://github.com/example/pitch/blob/main/README.md"
+CHUNKS = [
+    Chunk(
+        chunk_id="k1",
+        url=README,
+        text="Verified Pitch Generator turns project links into a pitch script. "
+        "The website is built with React and Vite.",
+    ),
+    Chunk(
+        chunk_id="k2",
+        url=README,
+        text="The verifier checks every claim against the sources. In our tests it caught "
+        "72% of invented numbers.",
+    ),
+    Chunk(
+        chunk_id="k3",
+        url="https://github.com/example/pitch/blob/main/requirements.txt",
+        text="uagents\nfastapi\nuvicorn\nhttpx",
+    ),
+]
+
+JUDGE_CLAIMS = [
+    Claim(claim_id="s1-c1", sentence_id="s1", text="Built with React", type="tech"),
+    Claim(claim_id="s1-c2", sentence_id="s1", text="Built with FastAPI", type="tech"),
+    Claim(
+        claim_id="s2-c1", sentence_id="s2", text="Catches 90% of invented numbers", type="numeric"
+    ),
+    Claim(claim_id="s3-c1", sentence_id="s3", text="Supports 3 languages", type="feature"),
+]
+
+
+def claim_ids_in(prompt: str) -> list[str]:
+    """The claim ids a judge prompt asks about, in order."""
+    return re.findall(r"- claim_id: (\S+)", prompt)
 
 
 def live_llm() -> Any:
