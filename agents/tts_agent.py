@@ -68,13 +68,13 @@ def check_wav(src) -> float:
     secs = frames / rate
     if secs < MIN_AUDIO_SEC:
         raise RuntimeError(f"audio file is only {secs:.1f} s long")
-    if not any(data):
-        raise RuntimeError("audio file is silent (all samples are zero)")
+    if data.count(128 if width == 1 else 0) == len(data):
+        raise RuntimeError("audio file is silent (all samples at PCM midpoint)")
     return round(secs, 1)
 
 
 # First bytes of the audio formats a TTS agent may send.
-_AUDIO_MAGIC = (b"RIFF", b"ID3", b"OggS", b"fLaC", b"\x1aE\xdf\xa3")
+_AUDIO_MAGIC = (b"ID3", b"OggS", b"fLaC", b"\x1aE\xdf\xa3")
 
 
 def looks_like_audio(head: bytes, content_type: str) -> bool:
@@ -82,6 +82,8 @@ def looks_like_audio(head: bytes, content_type: str) -> bool:
     ctype = content_type.split(";")[0].strip().lower()
     if ctype.startswith(("text/", "application/json", "application/xml")):
         return False
+    if head.startswith(b"RIFF"):
+        return _is_wav(head)
     if head.startswith(_AUDIO_MAGIC) or head[4:8] == b"ftyp":  # wav/mp3/ogg/flac/webm/m4a
         return True
     return len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0  # MPEG frame sync

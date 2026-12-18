@@ -215,3 +215,20 @@ def test_say_empty_output_leads_to_browser_fallback(tmp_path, monkeypatch):
     out = asyncio.run(tts.fallback_audio("job2", "hello"))
     assert "audio_url" not in out and out["audio_error"]  # the website uses its browser voice
     assert not (tmp_path / "job2.wav").exists()
+
+
+@pytest.mark.parametrize("payload", [b"RIFF", b"RIFF\x10\0\0\0WEBPVP8 " + bytes(8), None])
+def test_invalid_remote_riff(tmp_path, payload):
+    path = tmp_path / "invalid.wav"
+    if payload is None:
+        with wave.open(str(path), "wb") as w:
+            w.setparams((1, 1, 8000, 0, "NONE", "not compressed"))
+            w.writeframes(b"\x80" * 8000)
+    else:
+        path.write_bytes(payload)
+    srv, base = _serve(tmp_path, {path.name: "audio/wav"})
+    try:
+        assert not asyncio.run(link_ok(f"{base}/{path.name}"))
+    finally:
+        srv.shutdown()
+        srv.server_close()
