@@ -1,0 +1,4 @@
+[
+  {"agent": "TTS agent (TBD)", "creator": "creator TBD", "role": "Reads the final script aloud"},
+  {"agent": "Persona voter (TBD)", "creator": "creator TBD", "role": "Votes on the pitch angle (add-on)"}
+]
