@@ -54,8 +54,108 @@ SHARED_RULES = (
     "Use at most one metaphor. End on a line someone could quote. "
     "Each sentence makes one claim, and every claim must be supported by the brief "
     "or sources: never invent numbers, users, customers, awards or partners. "
+    "Use American English spelling throughout (enrollment, color, organize, center). "
     "Avoid these words and phrases: {banned}."
 )
+
+# British -> American spellings the model slips into. Applied to every sentence after
+# the LLM, so the spoken script and the verifier's input stay consistent.
+_US = {
+    "enrolment": "enrollment",
+    "enrolments": "enrollments",
+    "enrol": "enroll",
+    "enrols": "enrolls",
+    "fulfil": "fulfill",
+    "fulfils": "fulfills",
+    "instalment": "installment",
+    "programme": "program",
+    "programmes": "programs",
+    "centre": "center",
+    "centres": "centers",
+    "licence": "license",
+    "defence": "defense",
+    "offence": "offense",
+    "catalogue": "catalog",
+    "analyse": "analyze",
+    "analysed": "analyzed",
+    "analysing": "analyzing",
+    "travelling": "traveling",
+    "travelled": "traveled",
+    "modelling": "modeling",
+    "labelled": "labeled",
+    "labelling": "labeling",
+    "cancelled": "canceled",
+    "judgement": "judgment",
+    "ageing": "aging",
+    "grey": "gray",
+    "towards": "toward",
+    "whilst": "while",
+    "amongst": "among",
+    "learnt": "learned",
+    "spelt": "spelled",
+}
+for _stem in (
+    "colour",
+    "favour",
+    "behaviour",
+    "honour",
+    "labour",
+    "neighbour",
+    "rumour",
+    "humour",
+    "flavour",
+    "harbour",
+    "endeavour",
+    "savour",
+    "vapour",
+):
+    _us_stem = _stem[:-2] + "r"
+    for _suf in ("", "s", "ed", "ing", "ful", "ite", "ites", "able", "hood"):
+        _US[_stem + _suf] = _us_stem + _suf
+for _stem in (
+    "organis",
+    "recognis",
+    "realis",
+    "optimis",
+    "prioritis",
+    "summaris",
+    "customis",
+    "personalis",
+    "standardis",
+    "minimis",
+    "maximis",
+    "utilis",
+    "visualis",
+    "authoris",
+    "categoris",
+    "emphasis",
+    "apologis",
+    "specialis",
+    "finalis",
+    "digitis",
+    "monetis",
+    "synchronis",
+    "democratis",
+    "localis",
+):
+    _us_stem = _stem[:-1] + "z"
+    for _suf in ("e", "es", "ed", "ing", "ation", "ations", "er", "ers"):
+        _US[_stem + _suf] = _us_stem + _suf
+_US_RE = re.compile(r"\b(" + "|".join(sorted(_US, key=len, reverse=True)) + r")\b", re.IGNORECASE)
+
+
+def americanize(text: str) -> str:
+    """Fix British spellings, keeping the original capitalization."""
+
+    def fix(m: re.Match) -> str:
+        word = m.group(0)
+        us = _US[word.lower()]
+        if word.isupper():
+            return us.upper()
+        return us[0].upper() + us[1:] if word[0].isupper() else us
+
+    return _US_RE.sub(fix, text)
+
 
 AUDIENCE = {
     "judges": "Audience: hackathon judges. Lead with what was actually built and why it "
@@ -172,7 +272,11 @@ async def _sentences(prompt: str, tone: str) -> list[str]:
     data = await llm.chat_json(
         [{"role": "user", "content": prompt}], temperature=voice(tone)["temperature"]
     )
-    return [s.strip() for s in data.get("sentences", []) if isinstance(s, str) and s.strip()]
+    return [
+        americanize(s.strip())
+        for s in data.get("sentences", [])
+        if isinstance(s, str) and s.strip()
+    ]
 
 
 async def _write(prompt: str, tone: str, n: int) -> list[str]:
@@ -251,7 +355,7 @@ async def rewrite(sentence: str, claim: dict, evidence: str, tone: str = "inform
             f"EVIDENCE: {evidence[:2000]}"
         )
         data = await llm.chat_json([{"role": "user", "content": prompt}], temperature=0.3)
-        return str(data.get("sentence", "")).strip()
+        return americanize(str(data.get("sentence", "")).strip())
     return _first_sentence(evidence) if evidence else ""
 
 

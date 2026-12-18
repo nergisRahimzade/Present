@@ -53,3 +53,12 @@ def test_custom_voice_from_free_text() -> None:
     v = pc.voice(t)
     assert "20 year old researcher" in v["guide"] and v["label"].startswith("Custom")
     assert "20 year old researcher" in pc.style_prompt(t)
+
+
+def test_americanize_spelling() -> None:
+    s = "An enrolment contract there. Colours and Organised teams analyse the programme."
+    assert pc.americanize(s) == (
+        "An enrollment contract there. Colors and Organized teams analyze the program."
+    )
+    assert pc.americanize("Emphasis stays.") == "Emphasis stays."
+    assert "American English" in pc.style_prompt("informal")
