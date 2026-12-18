@@ -1,0 +1,9 @@
+uagents
+fastapi
+uvicorn
+httpx
+trafilatura
+rank_bm25
+numpy
+rapidfuzz
+python-dotenv
