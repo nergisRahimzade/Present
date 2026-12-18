@@ -108,3 +108,33 @@ def test_migrates_old_claims_table(tmp_path, monkeypatch):
     store.db.upsert_claims("j", [{"claim_id": "c2", "sentence_id": "s1", "version": 1,
                                   "text": "t", "type": "tech", "checks": [{"name": "x"}]}])
     assert {r["claim_id"] for r in store.db.claims("j")} == {"c1", "c2"}
+
+
+def test_spec_fields_and_rejected_evidence(client):
+    """VERIFIER_SPEC §3.2 fields round-trip; rejected_evidence counts failed quote checks."""
+    j = _job(client)
+    client.post(f"/jobs/{j}/scripts", json={"version": 1, "sentences": [
+        {"claim_id": "S2", "text": "Built with FastAPI, it reaches 95% accuracy."}]})
+    conflict = {"quote_a": "Built with FastAPI", "chunk_a": "k0", "url_a": "u",
+                "quote_b": "not found in requirements.txt", "chunk_b": None, "url_b": None}
+    client.post(f"/jobs/{j}/claims", json=[
+        {"claim_id": "v1-S2-c1", "sentence_id": "S2", "version": 1, "text": "Built with FastAPI",
+         "type": "tech", "entity": "fastapi", "judge_verdict": "supported", "verdict": "mismatch",
+         "url": "u", "conflict": conflict,
+         "checks": [{"name": "quote", "status": "fail", "result": "fail"},
+                    {"name": "quote", "status": "pass", "result": "pass"},
+                    {"name": "readme_vs_code", "status": "changed", "result": "fail"}]},
+        {"claim_id": "v1-S2-c2", "sentence_id": "S2", "version": 1, "text": "95% accuracy",
+         "type": "numeric", "verdict": "contradicted", "checks": []}])
+    data = client.get(f"/jobs/{j}").json()
+    c = next(c for c in data["claims"] if c["claim_id"] == "v1-S2-c1")
+    assert (c["entity"], c["judge_verdict"], c["url"]) == ("fastapi", "supported", "u")
+    assert c["conflict"] == conflict
+    assert data["rejected_evidence"] == 1
+
+
+def test_verified_status_shows_tts_as_next(client):
+    j = _job(client)
+    client.post(f"/jobs/{j}/status", json={"status": "verified"})
+    agents = {a["name"]: a["status"] for a in client.get(f"/jobs/{j}").json()["agents"]}
+    assert agents["verifier"] == "done" and agents["tts"] == "working"

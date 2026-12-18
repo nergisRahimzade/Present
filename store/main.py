@@ -81,7 +81,7 @@ async def _send_to_scraper(job_id: str, body: dict) -> None:
 STAGE_TIMEOUT_SEC = float(os.getenv("STAGE_TIMEOUT_SEC", "300"))
 WATCHDOG_INTERVAL_SEC = float(os.getenv("WATCHDOG_INTERVAL_SEC", "10"))
 STAGE_OWNER = {"created": "scraper", "scraping": "scraper", "writing": "pitch", "fixing": "pitch",
-               "verifying": "verifier", "tts": "tts"}
+               "verifying": "verifier", "verified": "tts", "tts": "tts"}
 
 
 def fail_stale_jobs(now: float | None = None) -> list[str]:
@@ -131,7 +131,7 @@ async def create_job(job: NewJob, background: BackgroundTasks):
 
 PIPELINE = ["scraper", "pitch", "verifier", "tts"]
 STEP_AGENT = {"created": None, "scraping": "scraper", "writing": "pitch", "fixing": "pitch",
-              "verifying": "verifier", "tts": "tts"}
+              "verifying": "verifier", "verified": "tts", "tts": "tts"}
 CREDITS_FILE = ROOT / "credits.json"
 
 
@@ -197,6 +197,17 @@ def _current_claims(rows: list[dict], script: dict | None) -> list[dict]:
     return sorted(out, key=lambda c: (c["sentence_id"], c["claim_id"]))
 
 
+def _rejected_evidence(claims: list[dict]) -> int:
+    """Quotes the verifier's quote check rejected (first attempts that later passed
+    count too). Claims without checks (the keyless verifier) count if unverifiable."""
+    return sum(
+        sum(k.get("name") == "quote" and k.get("status", k.get("result")) == "fail"
+            for k in c.get("checks") or [])
+        or (not c.get("checks") and c["verdict"] == "unverifiable")
+        for c in claims
+    )
+
+
 @app.get("/jobs/{job_id}")
 def get_job(job_id: str, request: Request):
     """Everything the results page needs, in one response.
@@ -231,7 +242,7 @@ def get_job(job_id: str, request: Request):
         "script": script,
         "claims": claims,
         "sources": sources,
-        "rejected_evidence": sum(c["verdict"] == "unverifiable" for c in claims),
+        "rejected_evidence": _rejected_evidence(claims),
         "score_v1": score_v1,
         "score_v2": score_v2,
         "score_before": score_v1,
