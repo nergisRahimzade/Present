@@ -28,7 +28,7 @@ export function ResultsPage() {
     return (
       <Shell>
         <div className="card mt-10 p-8">
-          <h1 className="font-display text-2xl">We couldn't reach the job store.</h1>
+          <h1 className="font-hand text-4xl font-semibold">We couldn't reach the job store.</h1>
           <p className="mt-2 text-roast">{job.error.message}</p>
           <Link to="/" className="mt-4 inline-block text-sage underline">Start over</Link>
         </div>
@@ -48,7 +48,7 @@ export function ResultsPage() {
             Gift {j.job_id} · {j.length_sec / 60} min · for {j.audience}
             {j.angle && ` · ${j.angle} angle`}
           </p>
-          <h1 className="mt-2 font-display text-4xl font-medium tracking-tight">
+          <h1 className="mt-2 font-hand text-6xl leading-none font-semibold">
             {{ done: 'Unwrapped.', failed: 'This gift didn\u2019t make it.' }[j.status] ?? 'Wrapping your pitch…'}
           </h1>
         </div>
