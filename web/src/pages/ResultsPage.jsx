@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { AnglePanel } from '../components/AnglePanel'
 import { Bow } from '../components/Bow'
@@ -18,10 +18,21 @@ const STATUS_STYLE = {
   stopped: 'text-mocha',
 }
 
+const isTerminal = (job) => job?.status === 'done' || job?.status === 'failed'
+
 export function ResultsPage() {
   const { id } = useParams()
-  const job = usePoll(() => getJob(id), 1000, (j) => j?.status === 'done' || j?.status === 'failed')
-  const events = usePoll(() => getEvents(id), 1000, () => ['done', 'failed'].includes(job.data?.status))
+  return <JobResults key={id} id={id} />
+}
+
+function JobResults({ id }) {
+  const loadJob = useCallback(() => getJob(id), [id])
+  const loadEvents = useCallback(() => getEvents(id), [id])
+  const job = usePoll(loadJob, 1000, isTerminal)
+  // Fetch the final events once more when the job completes or fails.
+  const finished = isTerminal(job.data)
+  const stopEvents = useCallback(() => finished, [finished])
+  const events = usePoll(loadEvents, 1000, stopEvents)
   const [openClaim, setOpenClaim] = useState(null)
 
   const j = job.data
