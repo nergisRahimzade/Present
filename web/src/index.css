@@ -16,20 +16,23 @@
   --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
 
-  --color-oat: #efe7da;      /* page */
-  --color-crema: #e5d8c3;    /* wells, dividers */
-  --color-paper: #faf6ef;    /* cards */
-  --color-espresso: #2b211b; /* ink */
-  --color-roast: #5e4636;    /* secondary ink */
-  --color-mocha: #9a7b60;    /* muted labels */
-  --color-sage: #5f6f52;     /* the one interactive color */
-  --color-sage-deep: #47543d;
-  --color-sage-soft: #dfe3d3;
+  /* "Velvet ribbon" palette. Token names are from the first (coffee) theme. */
+  --color-oat: #f5f0e8;      /* page: ivory */
+  --color-crema: #e6ddcf;    /* wells, dividers */
+  --color-paper: #fbf8f3;    /* cards */
+  --color-espresso: #2b2b2b; /* ink: charcoal */
+  --color-roast: #4d4744;    /* secondary ink */
+  --color-mocha: #8f8478;    /* muted labels */
+  --color-sage: #2f4a42;     /* the one interactive color: spruce */
+  --color-sage-deep: #233832;
+  --color-sage-soft: #dbe3dd;
+  --color-wine: #7a2e3a;
+  --color-gold: #b8975a;
 
-  --color-v-supported: #5f6f52;
-  --color-v-contradicted: #a4573c;
-  --color-v-mismatch: #b88a3b;
-  --color-v-nei: #7d6a8a;
+  --color-v-supported: #2f4a42;
+  --color-v-contradicted: #7a2e3a;
+  --color-v-mismatch: #b8975a;
+  --color-v-nei: #6f6787;
   --color-v-unverifiable: #8c8279;
 }
 
@@ -138,3 +141,12 @@
     transition: none !important;
   }
 }
+
+/* Opening animation wordmark: inked in left to right in stepped jumps. */
+.intro-mark.on > * { animation: ink-in 0.55s steps(7) both; }
+.intro-mark.on > :nth-child(2) { animation-delay: 0.35s; }
+@keyframes ink-in {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+.intro canvas.live { cursor: grab; }
