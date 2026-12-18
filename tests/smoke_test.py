@@ -11,6 +11,8 @@ dead address, then checks:
 
 Run from the repo root:  .venv/bin/python tests/smoke_test.py
 With the real ASI:One LLM from .env:  .venv/bin/python tests/smoke_test.py --llm
+With Coby's HackAgent as the Pitch step (agents/pitch/agent.py, needs `uv sync`
+in agents/pitch first):  .venv/bin/python tests/smoke_test.py --hackkit-pitch
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ FIXTURES = ROOT / "tests" / "fixtures"
 PY = sys.executable
 BASE = 18000  # spare ports so a running dev stack is not disturbed
 USE_LLM = "--llm" in sys.argv
+HACKKIT_PITCH = "--hackkit-pitch" in sys.argv
 
 
 def serve_fixtures() -> int:
@@ -92,6 +95,10 @@ def start_stack(tmp: Path) -> tuple[list[subprocess.Popen], str]:
     cmds = {"store": [PY, "-m", "uvicorn", "store.main:app", "--port", str(BASE)]}
     for a in ["scraper", "pitch", "verifier", "tts"]:
         cmds[a] = [PY, "-m", f"agents.{a}_agent"]
+    if HACKKIT_PITCH:
+        pitch_py = ROOT / "agents" / "pitch" / ".venv" / "bin" / "python"
+        cmds["pitch"] = [str(pitch_py), "agents/pitch/agent.py"]
+        env.update({"AGENT_SEED_PHRASE": env["PITCH_SEED"], "AGENTVERSE_API_KEY": ""})
     cmds["fake_tts"] = [PY, "tests/fake_bought_agent.py"]
     procs = [subprocess.Popen(c, cwd=ROOT, env=env, stdout=open(logs / f"{n}.log", "w"),
                               stderr=subprocess.STDOUT) for n, c in cmds.items()]

@@ -47,7 +47,7 @@ Job `status` goes: `created → scraping → writing → verifying → fixing �
 ## Where teammates plug in
 
 - **Scraper:** replace `build_brief()` in `agents/scraper_agent.py` (rule-based today) with an LLM brief if wanted. Chunks are already stored.
-- **Pitch:** `llm_script()` and `rewrite()` in `agents/pitch_agent.py`. Without a key, `stub_script()` runs.
+- **Pitch:** voice and writer in `agents/pitch/pitchcraft.py` (`llm_script()`, `rewrite()`, `quick_pitch()`; `stub_script()` without a key), used by both `agents/pitch_agent.py` and Coby's `agents/pitch/agent.py`. Two voices, `formal` (keynote) and `informal` (demo day), chosen by the optional `tone` on `POST /jobs` (default: formal for investors, informal for judges). Run `PITCH_AGENT=hackkit scripts/dev.sh` to use Coby's agent as the Pitch step; both share the pitch seed, so run only one.
 - **Verifier:** replace `verify_one()` in `agents/verifier_agent.py` with the five layers from `agents/verifier/*.py`. Keep its return shape: `{claim_id, version, text, verdict, quote, chunk_id, reasoning}`.
 - **Website:** `POST /jobs {urls, length_sec, audience}`, then poll `GET /jobs/{id}` (status, script, claims, score_before/after, audio_url, error) and `GET /jobs/{id}/events?after=<last id>`. Audio at `JOBSTORE_URL + audio_url` when it starts with `/`.
 

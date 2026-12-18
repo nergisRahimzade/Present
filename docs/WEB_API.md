@@ -6,7 +6,9 @@ so the page still renders. Turn the real API on with `VITE_USE_MOCK=false npm ru
 
 ## `POST /jobs`
 
-Request: `{ "urls": [str], "length_sec": 60 | 180, "audience": "judges" | "investors" }`
+Request: `{ "urls": [str], "length_sec": 60 | 180, "audience": "judges" | "investors", "tone": "formal" | "informal" }`
+
+`tone` is optional. Left out, investors get the formal voice and judges the informal one. The voice used is in `script.tone`.
 Response: `{ "job_id": str }` (required)
 
 ## `GET /jobs/{id}/events`
