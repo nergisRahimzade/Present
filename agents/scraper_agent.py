@@ -19,7 +19,7 @@ from uagents import Context, Model
 from shared import jobstore
 from shared.bought import BoughtChat
 from shared.chat_entry import pipeline_reply
-from shared.config import address_for, make_agent
+from shared.config import make_agent
 from shared.messages import BriefReady, JobRequest
 from shared.sources import chunk, fetch_url
 
@@ -95,7 +95,7 @@ _tasks: set[asyncio.Task] = set()
 async def _process(ctx: Context, req: JobRequest) -> None:
     try:
         await run_job(ctx, req)
-        await ctx.send(address_for("pitch"), BriefReady(job_id=req.job_id))
+        await jobstore.send_next(ctx, "pitch", BriefReady(job_id=req.job_id))
     except Exception as exc:
         ctx.logger.exception("scrape failed")
         await jobstore.fail(req.job_id, NAME, exc)

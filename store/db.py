@@ -100,12 +100,30 @@ def job(job_id: str) -> dict | None:
     return out
 
 
-def set_status(job_id: str, status: str, error: str | None = None) -> None:
+TERMINAL = ("done", "failed")
+
+
+def set_status(job_id: str, status: str, error: str | None = None) -> bool:
+    """Change a running job's status. done and failed are final: returns False then."""
     with connect() as c:
-        c.execute(
-            "UPDATE jobs SET status=?, error=COALESCE(?, error), updated_at=? WHERE job_id=?",
-            (status, error, time.time(), job_id),
+        cur = c.execute(
+            "UPDATE jobs SET status=?, error=COALESCE(?, error), updated_at=? "
+            "WHERE job_id=? AND status NOT IN (?, ?)",
+            (status, error, time.time(), job_id, *TERMINAL),
         )
+        return cur.rowcount == 1
+
+
+def fail_if_unchanged(job_id: str, status: str, updated_at: float, error: str) -> bool:
+    """Compare-and-set: fail the job only if it is still in `status` and nothing has
+    touched it since `updated_at`. Returns whether it was failed."""
+    with connect() as c:
+        cur = c.execute(
+            "UPDATE jobs SET status='failed', error=?, updated_at=? "
+            "WHERE job_id=? AND status=? AND updated_at=? AND status NOT IN (?, ?)",
+            (error, time.time(), job_id, status, updated_at, *TERMINAL),
+        )
+        return cur.rowcount == 1
 
 
 def set_angle(job_id: str, angle: str) -> None:
@@ -120,6 +138,18 @@ def add_event(job_id: str, agent: str, message: str, level: str = "info") -> Non
             "INSERT INTO events (job_id, ts, agent, level, message) VALUES (?,?,?,?,?)",
             (job_id, time.time(), agent, level, message),
         )
+        # an event is a heartbeat: the stage is still making progress
+        c.execute("UPDATE jobs SET updated_at=? WHERE job_id=?", (time.time(), job_id))
+
+
+def stale_jobs(older_than: float) -> list[dict]:
+    """Running jobs whose last status change or event is older than `older_than` (epoch)."""
+    with connect() as c:
+        rows = c.execute(
+            "SELECT job_id, status, updated_at FROM jobs "
+            "WHERE status NOT IN ('done', 'failed') AND updated_at < ?", (older_than,)
+        ).fetchall()
+    return [dict(r) for r in rows]
 
 
 def events(job_id: str, after: int = 0) -> list[dict]:

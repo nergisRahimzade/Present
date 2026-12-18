@@ -15,8 +15,11 @@ Run: uvicorn store.main:app --port 8000   (from the repo root)
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import re
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Literal
@@ -71,6 +74,43 @@ async def _send_to_scraper(job_id: str, body: dict) -> None:
         msg = f"Could not reach the Scraper agent: {type(exc).__name__}: {exc}"
         db.add_event(job_id, "store", msg, level="error")
         db.set_status(job_id, "failed", error=msg)
+
+
+# A stage that makes no progress (no status change, no event) for this long is
+# marked failed, naming the agent that should have been working on it.
+STAGE_TIMEOUT_SEC = float(os.getenv("STAGE_TIMEOUT_SEC", "300"))
+WATCHDOG_INTERVAL_SEC = float(os.getenv("WATCHDOG_INTERVAL_SEC", "10"))
+STAGE_OWNER = {"created": "scraper", "scraping": "scraper", "writing": "pitch", "fixing": "pitch",
+               "verifying": "verifier", "tts": "tts"}
+
+
+def fail_stale_jobs(now: float | None = None) -> list[str]:
+    now = now or time.time()
+    failed = []
+    for job in db.stale_jobs(now - STAGE_TIMEOUT_SEC):
+        agent = STAGE_OWNER.get(job["status"], "pipeline")
+        msg = (f"no progress for {int(now - job['updated_at'])} s while '{job['status']}'; "
+               f"is the {agent} agent running?")
+        # atomic: only if the job is still in that stage and untouched since we looked
+        if db.fail_if_unchanged(job["job_id"], job["status"], job["updated_at"],
+                                f"{agent}: {msg}"):
+            db.add_event(job["job_id"], agent, msg, level="error")
+            failed.append(job["job_id"])
+    return failed
+
+
+async def _watchdog():
+    while True:
+        await asyncio.sleep(WATCHDOG_INTERVAL_SEC)
+        try:
+            fail_stale_jobs()
+        except Exception:  # never let the watchdog die
+            pass
+
+
+@app.on_event("startup")
+async def _start_watchdog():
+    app.state.watchdog = asyncio.create_task(_watchdog())
 
 
 @app.get("/health")
@@ -209,8 +249,8 @@ def get_job(job_id: str, request: Request):
 @app.post("/jobs/{job_id}/status")
 def set_status(job_id: str, body: StatusIn):
     _require(job_id)
-    db.set_status(job_id, body.status, body.error)
-    return {"ok": True}
+    changed = db.set_status(job_id, body.status, body.error)
+    return {"ok": True, "changed": changed}
 
 
 @app.post("/jobs/{job_id}/angle")
