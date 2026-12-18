@@ -1,8 +1,10 @@
 # Plan: wiring the real Verifier into the pipeline
 
-Status: **proposal v2, no code changed yet.** Revised after Hayley's review of v1. Needs:
-- Hayley's approval of the plan;
-- Nergis's OK on the two changes that touch `agents/verifier/` (marked **[Nergis]**).
+Status: **v3. Architecture approved by Hayley** (v2), with two clarifications now specified
+below: numbers (step 5) and evidence selection (step 4). Integration-side helpers and their
+tests are ready in `agents/verifier_glue.py` / `tests/test_verifier_glue.py`; they are **not
+wired into the agents yet**. Still needs Nergis's OK on the changes that touch
+`agents/verifier/` (marked **[Nergis]**); none of her files is changed.
 
 ## Ownership
 
@@ -10,11 +12,12 @@ Status: **proposal v2, no code changed yet.** Revised after Hayley's review of v
 |---|---|---|
 | `agents/verifier/{extract,judge,checks,models,retrieve,score}.py` and their tests | Nergis | Only the import lines (step 1) and, if she wants, a number check (step 5), both with her OK |
 | `agents/verifier_agent.py` (pipeline adapter) | Hayley (integration) | Yes: calls the layers |
+| `agents/verifier_glue.py` (temporary layer 2, number guard, id mapping, badges) | Hayley (integration) | Added in this PR, tested, not wired yet |
 | `agents/pitch_agent.py` rewrite path, `shared/chat_entry.py`, `tests/smoke_test.py` | Hayley | Yes: atomic claims and `sentence_id` |
 | `store/` | Hayley | Already done in PR #13 |
 | `shared/messages.py` | team contract | **No change** |
 
-## Where things are today (main @ 5c57bc7)
+## Where things are today (main @ b0f7f58)
 
 - The pipeline Verifier (`agents/verifier_agent.py`) uses a placeholder, one claim per sentence, with `claim_id == "c1"` doubling as the sentence id.
 - Reproduced on main:
@@ -34,9 +37,23 @@ Status: **proposal v2, no code changed yet.** Revised after Hayley's review of v
 1. **Imports [Nergis]:** switch the layers to package-relative imports (`from .models import ...`). Update the verifier tests to import `agents.verifier.<module>` and point pytest's `pythonpath` at the repo root. `agents/verifier/agent.py` (Coby's chat agent) doesn't import the layers, so it is unaffected.
 2. **Sentences:** read the script version. On version 2, only sentences listed in `rewritten` are processed; the others keep their v1 claims.
 3. **Layer 1:** `extract_claims(sentences, llm)` with `llm = fetch_hackkit.ASI1()`, which satisfies `StructuredLLM`.
-4. **Evidence (temporary layer 2), no blind truncation:** for each claim, rank all chunks with BM25 (`rank_bm25`, already in requirements). Take the top 3 overall, plus the best chunk from every other source URL, so evidence from later links (docs, demo page) is never cut off. Cap at 6 chunks per claim to bound the prompt. It is written as `retrieve(claims, chunks) -> dict[claim_id, list[Chunk]]`, the same shape as `evidence_from_all_chunks`, so Nergis's layer 2 replaces it one-for-one. **[confirm the interface with Nergis]**
+4. **Evidence (temporary layer 2), deterministic, no blind truncation** (`select_evidence`):
+   1. Input: the job's chunks **in store order** (source by source, then position). That order is the only tie-breaker. `chunk_id` is not used for ordering, because the scraper builds it from Python's salted `hash()`, which changes between processes.
+   2. A chunk is *relevant* if it shares at least one term with the claim; numbers count as terms. Irrelevant chunks are never sent, so a claim with no relevant chunk gets no evidence and the judge answers `not_enough_info`.
+   3. Rank relevant chunks by BM25 score, then source order, then position.
+   4. **Coverage first:** keep the best relevant chunk of every source, so evidence that exists only in a later link (docs, demo page) is never cut by the cap. If more sources than the cap have relevant chunks (not possible with the website's 3-link limit), keep the cap's worth of best per-source picks, by the same ranking.
+   5. Fill the remaining slots, up to **6**, with the next best relevant chunks by rank. With 1 to 3 links this always includes the overall top 3.
+   6. Return in rank order. The same input always gives the same output.
+
+   Wrapped as `retrieve(claims, chunks) -> dict[claim_id, list[Chunk]]`, the same shape as `evidence_from_all_chunks`, so Nergis's layer 2 replaces it one-for-one. **[confirm the interface with Nergis]**
 5. **Layers 3 + 4:** `judge_with_quote_check(claims, evidence, llm)`. Then a temporary guard in the adapter, recorded in `checks`, until layer 4 has its own:
-   - `numbers`: every number in the claim must appear in the quote, so `supported` with 90% vs 72% becomes `contradicted`;
+   - `numbers` (`check_numbers(claim_text, quote)`), units and context aware. Each number in the claim is read with its unit and scale (`%`/percent, `x`/times, ms/s/min/h/days converted to seconds, a currency, `k`/`M`/`B`/thousand/million/billion, or a plain count), its qualifier (over/at least/`+` is a lower bound, under/up to an upper bound, about/around/nearly ±10%), and the few words around it. Years and version strings are identifiers. For each claim number, the quote's numbers of the **same unit and about the same thing** (sharing a context word) decide:
+     - one matches, within the claim's own precision (1.2M accepts 1,234,567; 72% accepts 72.4%) or inside its bound: **supported**;
+     - the quote has no number of that unit about that thing (it just doesn't say, or the number is about something else, such as 90% coverage vs 90 tests, or 3x cheaper vs 3 contributors): **`not_enough_info`, never `contradicted`**;
+     - the quote has one about the same thing with a value the claim doesn't allow (90% vs 72% coverage, over 1,000 vs 800 users, 2 s vs 200 ms): **contradicted**;
+     - an identifier that doesn't match exactly: `not_enough_info`.
+
+     The claim's result is `contradicted` if any number is, else `not_enough_info` if any is, else `supported`. It only downgrades a `supported` judgment; it never upgrades one.
    - `quote_present`: `supported` with an empty quote becomes `not_enough_info`.
    **[Nergis]** Preferred long-term: she adds `check_numbers(claim, judgment) -> CheckResult` to `checks.py`, and the adapter calls hers and drops its own.
 6. **Store, score and fix loop (temporary layer 5):**
@@ -59,7 +76,13 @@ This works for local, mailbox and hosted agents alike: the Verifier only calls t
 
 ## Tests that come with it (no API key needed)
 
-A fake `StructuredLLM` (same idea as `agents/verifier/tests/fakes.py`) drives the **real** layers:
+**Ready now** (`tests/test_verifier_glue.py`, 30 tests, no key, no network):
+- numbers: same unit and subject, precision and rounding, unit conversion, bounds, unit or subject mismatch, quote that doesn't state the number → `not_enough_info`, identifiers;
+- evidence: later sources survive the cap, a chunk sharing no term is never sent, deterministic ties by store order, more sources than the cap;
+- fix loop: atomic `failed_claim_ids` map to each sentence once, including unknown and old-style ids;
+- chat badges: worst verdict per sentence, old and new row shapes, no `KeyError`.
+
+**After Nergis's OK**, a fake `StructuredLLM` (same idea as `agents/verifier/tests/fakes.py`) drives the **real** layers:
 1. One sentence produces 2 atomic claims; both are stored and returned, and the sentence badge is the worse one.
 2. 90% vs 72% gives `contradicted` (guard or layer-4 check); an empty quote is never `supported`.
 3. Fix loop: v1 fails `s2-c1` only, so `FixRequest(["s2-c1"])` makes Pitch rewrite **only** `s2`; v2 re-verifies only `s2`; v1 verdicts for `s2` are not shown; the final `Verified` score covers all live claims.
@@ -75,9 +98,12 @@ A fake `StructuredLLM` (same idea as `agents/verifier/tests/fakes.py`) drives th
 | Number check | Nergis's layer 4 preferred; temporary guard until then |
 | Claim id format | `s1-c1`, `s1-c2`, ... (confirmed) |
 | Layers 2 and 5 | Temporary versions now; confirm the replacement interfaces with Nergis |
+| Numbers | Units and context; a number the source doesn't establish is `not_enough_info`, not `contradicted` |
+| Evidence cap | Deterministic; coverage of every source first, then rank (step 4) |
+| `failed_claim_ids` | Atomic claim ids, mapped to sentence ids for the rewrite |
 
 ## Still to confirm with Nergis before coding
 
 1. OK to change the import lines in her files (step 1)?
-2. Will she add `check_numbers` to `checks.py`, and with which signature?
+2. Will she add `check_numbers` to `checks.py`, and with which signature? The rules in step 5 (and their tests) can move into her module as they are.
 3. Are `retrieve(claims, chunks) -> dict[claim_id, list[Chunk]]` and `score(...)` / `failed_claims(...)` the interfaces she plans for layers 2 and 5?
