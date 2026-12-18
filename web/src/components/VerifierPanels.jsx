@@ -5,7 +5,7 @@ export function ReadmeVsCodePanel({ claims, onOpen }) {
   const rows = claims
     .filter((c) => c.type === 'tech')
     .map((c) => ({ claim: c, check: c.checks?.find((k) => k.name === 'readme_vs_code') }))
-    .filter((r) => r.check)
+    .filter((r) => r.check && r.check.result !== 'skipped') // skipped: no dependency file could list it
   const failed = rows.filter((r) => r.check.result === 'fail').length
 
   return (
