@@ -21,6 +21,7 @@ for payment, pay for it on Agentverse first or use the fallback.
 from __future__ import annotations
 
 import asyncio
+import copy
 import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -54,23 +55,20 @@ class Reply:
 class BoughtChat:
     """Chat-protocol endpoint of one of our agents.
 
-    Replies from bought agents we are waiting on resolve `ask()`. Any other
-    chat message (an ASI:One user, another team's agent) goes to `on_user`,
-    whose returned text is sent back.
+    Replies from bought agents resolve `ask()`. Any other chat message (an ASI:One
+    user, another team's agent) goes to `on_user`, whose returned text is sent back.
 
-    Matching replies to requests: the chat protocol has no "reply-to" id, so
-    - only one request per bought agent is in flight at a time (a lock per address),
-      so two jobs can never receive each other's answer;
-    - the reply's session must be the request's session, or a session we have
-      never used (agents that answer from a background task start a new one).
-      A late answer to an earlier, timed-out request carries that request's
-      session and is dropped.
+    Matching replies to requests: the chat protocol has no reply-to id, so every
+    request is sent in its own brand-new session, and a reply is accepted only if
+    it comes from that agent *in that session*. uAgents replies from inside a
+    handler keep the session, so normal answers match. Anything else (a late
+    answer to a timed-out request, an answer in another or a new session) is
+    dropped, and the caller falls back after its timeout. A wrong job never gets
+    someone else's audio.
     """
 
     def __init__(self, agent, on_user=None):
-        self._pending: dict[str, tuple[UUID, asyncio.Future]] = {}
-        self._locks: dict[str, asyncio.Lock] = {}
-        self._used_sessions: dict[str, set[UUID]] = {}
+        self._pending: dict[UUID, tuple[str, asyncio.Future]] = {}
         self._on_user = on_user
         proto = Protocol(spec=chat_protocol_spec)
 
@@ -87,20 +85,17 @@ class BoughtChat:
     async def handle_chat(self, ctx: Context, sender: str, msg: ChatMessage) -> None:
         await ctx.send(sender, ChatAcknowledgement(acknowledged_msg_id=msg.msg_id,
                                                    timestamp=datetime.now(timezone.utc)))
-        pending = self._pending.get(sender)
-        if pending:
-            session, fut = pending
-            fresh = ctx.session not in self._used_sessions.get(sender, set())
-            if not fut.done() and (ctx.session == session or fresh):
-                reply = Reply(text=msg.text())
-                for c in msg.content:
-                    if isinstance(c, ResourceContent):
-                        res = c.resource if isinstance(c.resource, list) else [c.resource]
-                        reply.uris.extend(r.uri for r in res)
-                if reply.text or reply.uris:
-                    fut.set_result(reply)
-                return
-        if sender in self._used_sessions:  # a bought agent: late or unmatched answer
+        pending = self._pending.get(ctx.session)
+        if pending and pending[0] == sender and not pending[1].done():
+            reply = Reply(text=msg.text())
+            for c in msg.content:
+                if isinstance(c, ResourceContent):
+                    res = c.resource if isinstance(c.resource, list) else [c.resource]
+                    reply.uris.extend(r.uri for r in res)
+            if reply.text or reply.uris:
+                pending[1].set_result(reply)
+            return
+        if sender in {address(k) for k in ENV}:  # a bought agent we can't match: drop it
             ctx.logger.info(f"Dropped an unmatched reply from {sender[:16]}...")
             return
         text = msg.text().strip()
@@ -121,26 +116,24 @@ class BoughtChat:
         if AGENT_MODE != "mailbox" and addr not in local_peers():
             ctx.logger.warning(f"{ENV[kind]} set but AGENT_MODE=local: using fallback")
             return None
-        # Mark this session as ours before waiting, so its replies are never taken
-        # for an "async reply in a new session" to someone else's request.
-        self._used_sessions.setdefault(addr, set()).add(ctx.session)
-        lock = self._locks.setdefault(addr, asyncio.Lock())
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + timeout
+        session = uuid4()
+        fut = asyncio.get_running_loop().create_future()
+        self._pending[session] = (addr, fut)
         try:
-            await asyncio.wait_for(lock.acquire(), timeout)
-        except asyncio.TimeoutError:
-            ctx.logger.warning(f"Bought {kind} agent busy: fallback")
-            return None
-        try:
-            fut = loop.create_future()
-            self._pending[addr] = (ctx.session, fut)
-            await ctx.send(addr, ChatMessage(content=[TextContent(type="text", text=text)],
-                                             msg_id=uuid4()))
-            return await asyncio.wait_for(fut, max(deadline - loop.time(), 0.1))
+            await _with_session(ctx, session).send(
+                addr, ChatMessage(content=[TextContent(type="text", text=text)], msg_id=uuid4()))
+            return await asyncio.wait_for(fut, timeout)
         except Exception as exc:  # timeout, unreachable, bad reply
             ctx.logger.warning(f"Bought {kind} agent failed ({type(exc).__name__}): fallback")
             return None
         finally:
-            self._pending.pop(addr, None)
-            lock.release()
+            self._pending.pop(session, None)
+
+
+def _with_session(ctx: Context, session: UUID) -> Context:
+    """A copy of ctx that sends in `session` (uAgents has no public API for this)."""
+    clone = copy.copy(ctx)
+    clone._session = session
+    if hasattr(ctx, "_outbound_messages"):
+        clone._outbound_messages = {}
+    return clone
