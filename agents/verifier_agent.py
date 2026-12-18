@@ -16,13 +16,14 @@ from __future__ import annotations
 
 import re
 
-import httpx
 from rapidfuzz import fuzz
 from uagents import Context
 
 from agents.verifier import llm as verifier_llm
 from agents.verifier import pipeline
-from agents.verifier.models import Chunk, Sentence
+from agents.verifier.models import Sentence
+from agents.verifier.standalone import fetch_sources, verify_request
+from agents.verifier.standalone_messages import ClaimResult, VerifyRequest, VerifyResponse
 from agents.verifier.score import groundedness
 from agents.verifier.store import JobStore, fetch_dependency_files
 from agents.verifier.verify import verify_sentences
@@ -31,7 +32,7 @@ from shared.bought import BoughtChat
 from shared.chat_entry import BADGE, HELP_VERIFIER, verify_reply
 from shared.config import make_agent
 from shared.messages import DraftReady, FixRequest, Verified
-from shared.sources import chunk, fetch_url, find_urls
+from shared.sources import find_urls
 
 agent = make_agent("verifier")
 NAME = "verifier"
@@ -50,32 +51,24 @@ async def verify_chat_layers(text: str) -> str:
     claim = " ".join(re.sub(r"https?://\S+", " ", text).split())
     if not urls or len(claim) < 8:
         return HELP_VERIFIER
-    chunks, skipped = [], []
-    async with httpx.AsyncClient(timeout=20, headers={"User-Agent": "present-pitch-bot"}) as c:
-        for url in urls:
-            try:
-                for src, body in await fetch_url(c, url):
-                    chunks.extend(chunk(src, body, len(chunks)))
-            except Exception:  # noqa: BLE001 - report the link as unreadable
-                skipped.append(url)
+    chunks, skipped = await fetch_sources(urls)
     if not chunks:
         return "I couldn't read any of those links, so I can't check the claim."
 
     results = await verify_sentences(
         [Sentence(sentence_id="c1", text=claim)],
-        [Chunk.model_validate(c) for c in chunks],
+        chunks,
         verifier_llm.default_client(),
         embed=verifier_llm.embed,
     )
-    urls_by_chunk = {c["chunk_id"]: c["url"] for c in chunks}
     out = [f"Checked against {len(urls) - len(skipped)} source(s), groundedness "
            f"{groundedness(results):.0%}:"]
     for r in results:
         out += ["", f"{BADGE.get(r.verdict, '?')} **{r.verdict.replace('_', ' ')}**: {r.text}"]
         if r.quote:
             out.append(f"> {r.quote}")
-        if r.chunk_id in urls_by_chunk:
-            out.append(f"Source: {urls_by_chunk[r.chunk_id]}")
+        if r.url:
+            out.append(f"Source: {r.url}")
         out.append(f"Why: {r.reasoning} (confidence {r.confidence:.0%})")
     if skipped:
         out += ["", f"(Couldn't read: {', '.join(skipped)})"]
@@ -207,6 +200,22 @@ async def on_draft(ctx: Context, sender: str, msg: DraftReady):
 
 
 _seen: set[tuple[str, int]] = set()
+
+
+@agent.on_message(model=VerifyRequest, replies={VerifyResponse})
+async def on_verify_request(ctx: Context, sender: str, msg: VerifyRequest):
+    """Standalone mode (VERIFIER_SPEC §14): claims + links in, verdicts with quotes out."""
+    if not verifier_llm.available():
+        await ctx.send(sender, VerifyResponse(results=[], error="the verifier has no LLM key"))
+        return
+    try:
+        results, error = await verify_request(
+            msg.claims, msg.urls, verifier_llm.default_client(), embed=verifier_llm.embed
+        )
+    except Exception as exc:  # never leave the caller waiting
+        ctx.logger.exception("standalone verify failed")
+        results, error = [], f"{type(exc).__name__}: {exc}"
+    await ctx.send(sender, VerifyResponse(results=[ClaimResult(**r) for r in results], error=error))
 
 
 if __name__ == "__main__":
