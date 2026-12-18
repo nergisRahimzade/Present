@@ -10,7 +10,7 @@ dead address, then checks:
   3. when the bought TTS agent sends no audio, the `say` fallback is used
 
 Run from the repo root:  .venv/bin/python tests/smoke_test.py
-(Windows: .venv\Scripts\python.exe tests/smoke_test.py)
+(Windows: .venv/Scripts/python.exe tests/smoke_test.py)
 With the real ASI:One LLM from .env:  .venv/bin/python tests/smoke_test.py --llm
 With Coby's HackAgent as the Pitch step (agents/pitch/agent.py, needs `uv sync`
 in agents/pitch first):  .venv/bin/python tests/smoke_test.py --hackkit-pitch
@@ -74,6 +74,9 @@ def start_stack(tmp: Path, fixture_port: int) -> tuple[list[subprocess.Popen], s
     env = {
         **os.environ,
         **UTF8,
+        # numpy's OpenBLAS reserves memory per CPU thread in each of the ~7 processes;
+        # on a machine short of memory an agent then dies at import. One thread is plenty.
+        "OPENBLAS_NUM_THREADS": "1",
         "AGENT_MODE": "local",
         # throwaway seeds, so the test never runs under the team's real identities
         "PRESENT_IGNORE_AGENT_ENV": "1",
