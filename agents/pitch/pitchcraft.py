@@ -89,9 +89,35 @@ _INFORMAL_RE = re.compile(
 _FORMAL_RE = re.compile(r"\b(formal|professional|keynote|serious|corporate)\b", re.IGNORECASE)
 
 
+_CUSTOM_RE = re.compile(
+    r"\b(?:tone|voice|style|vibe)\s+(?:of|like)\s+(?P<a>[^.!?\n]{3,120})"
+    r"|\b(?:speak|talk|sound|write|pitch it|pitch)\s+(?:like|as)\s+(?P<b>[^.!?\n]{3,120})",
+    re.IGNORECASE,
+)
+CUSTOM = "custom:"
+
+
+def custom(description: str) -> str:
+    """A user-described voice, e.g. custom("a 20 year old researcher")."""
+    return CUSTOM + " ".join(description.split())[:120]
+
+
+def detect_custom(text: str) -> str | None:
+    """'I want to speak with the tone of a 20 year old researcher' -> 'custom:a 20 year...'."""
+    m = _CUSTOM_RE.search(text or "")
+    if not m:
+        return None
+    desc = (m.group("a") or m.group("b")).strip().rstrip(",;:")
+    desc = re.split(r"\s+(?:https?://|for\s+(?:investors|judges)\b)", desc)[0].strip()
+    return custom(desc) if len(desc) >= 3 else None
+
+
 def detect_tone(text: str) -> str | None:
-    """'formal' / 'informal' if the text asks for one, else None. Informal wins ties
-    because 'informal' contains 'formal'."""
+    """A custom voice description wins, then 'informal' (which contains 'formal'),
+    then 'formal'. None if the text asks for no voice."""
+    found = detect_custom(text)
+    if found:
+        return found
     if _INFORMAL_RE.search(text or ""):
         return "informal"
     if _FORMAL_RE.search(text or ""):
@@ -101,15 +127,34 @@ def detect_tone(text: str) -> str | None:
 
 def resolve_tone(tone: str | None, audience: str = "judges") -> str:
     """An explicit tone wins; otherwise investors get formal and judges informal."""
-    tone = (tone or "").strip().lower()
-    if tone in TONES:
+    tone = (tone or "").strip()
+    if tone.lower() in TONES:
+        return tone.lower()
+    if tone.lower().startswith(CUSTOM) and len(tone) > len(CUSTOM):
         return tone
     return "formal" if audience == "investors" else "informal"
 
 
+def voice(tone: str) -> dict:
+    """label / temperature / guide for formal, informal or custom:<description>."""
+    if tone in VOICE:
+        return VOICE[tone]
+    desc = tone.removeprefix(CUSTOM)
+    return {
+        "label": f"Custom ({desc})",
+        "temperature": 0.7,
+        "guide": (
+            f"Voice: speak as {desc} would, naturally and in the first person plural. "
+            "Pick up their word choice, rhythm and what they would care about, but do not "
+            "caricature them or pile on slang; it must still sound like a real person "
+            "giving a pitch."
+        ),
+    }
+
+
 def style_prompt(tone: str, audience: str = "judges", angle: str | None = None) -> str:
     parts = [
-        VOICE[tone]["guide"],
+        voice(tone)["guide"],
         AUDIENCE.get(audience, AUDIENCE["judges"]),
         SHARED_RULES.format(banned=", ".join(BANNED)),
     ]
@@ -125,7 +170,7 @@ def banned_hits(sentences: list[str]) -> list[str]:
 
 async def _sentences(prompt: str, tone: str) -> list[str]:
     data = await llm.chat_json(
-        [{"role": "user", "content": prompt}], temperature=VOICE[tone]["temperature"]
+        [{"role": "user", "content": prompt}], temperature=voice(tone)["temperature"]
     )
     return [s.strip() for s in data.get("sentences", []) if isinstance(s, str) and s.strip()]
 
@@ -200,7 +245,7 @@ async def rewrite(sentence: str, claim: dict, evidence: str, tone: str = "inform
             "This pitch sentence failed fact-checking. Rewrite it so it only says what the "
             "evidence supports, in the same voice as the rest of the pitch; if nothing fits, "
             "write a short true sentence from the evidence.\n"
-            f"{VOICE[tone]['guide']}\n"
+            f"{voice(tone)['guide']}\n"
             'Reply as JSON: {"sentence": "..."}\n\n'
             f"SENTENCE: {sentence}\nVERDICT: {claim.get('verdict')} - {claim.get('reasoning')}\n"
             f"EVIDENCE: {evidence[:2000]}"
