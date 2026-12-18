@@ -168,55 +168,55 @@ def set_tone(ctx, session: str, tone: str) -> None:
     ctx.storage.set(_key(session, "tone"), tone)
 
 
+# ASI:One shows one message per reply: a card sent after a text replaces it, so
+# every reply is ONE message, and a pitch travels inside its card's narration.
+# Buttons are detail-card CTAs (all visible), not carousel items (which scroll).
+
+
+def _voice_ctas(prefix: str, current: str | None) -> list[dict]:
+    """Formal / Informal / Custom buttons. prefix "voice" sets the voice; "remix"
+    also rewrites the last pitch. The current voice's button is left out."""
+    out = []
+    for tone, label in (("formal", "Formal"), ("informal", "Informal")):
+        if tone != current:
+            text = label if prefix == "voice" else f"Rewrite it {tone}"
+            out.append(cards.cta(text, f"{prefix}_{tone}", id=tone))
+    out.append(cards.cta("Custom voice", "voice_custom", id="custom"))
+    return out
+
+
 def mode_card(current: str | None) -> cards.Card:
     now = pc.voice(current)["label"] if current else "automatic (formal for investors)"
-    return cards.carousel(
+    return cards.detail(
         "Pitch voice",
-        [
-            cards.item(
-                "formal",
-                "Formal",
-                action="voice_formal",
-                subtitle="Keynote: polished, no contractions, measured",
-            ),
-            cards.item(
-                "informal",
-                "Informal",
-                action="voice_informal",
-                subtitle="Demo day: warm, conversational, one good hook",
-            ),
-            cards.item(
-                "custom",
-                "Custom voice",
-                action="voice_custom",
-                subtitle="Describe it: e.g. a 20-year-old researcher",
-            ),
-        ],
+        rows={
+            "Formal": "Keynote: polished, no contractions, measured",
+            "Informal": "Demo day: warm, conversational, one good hook",
+            "Custom voice": "You describe it, e.g. a 20-year-old researcher",
+            "Now": now,
+        },
+        ctas=_voice_ctas("voice", None),
         narration=(
-            f"I'm **Pitch**. Paste 1-3 links to your project (repo, demo, docs) and I'll "
-            f"write a fact-checked pitch, or just describe it for a quick draft. "
+            "I'm **Pitch**. Paste 1-3 links to your project (repo, demo, docs) and I'll "
+            "write a fact-checked pitch, or just describe it for a quick draft. "
             f'Voice: **{now}**. Say "formal" or "informal" any time to switch, or describe '
-            f'your own, e.g. "speak with the tone of a 20-year-old researcher".'
+            'your own, e.g. "speak with the tone of a 20-year-old researcher".'
         ),
     )
 
 
-def remix_card(tone: str) -> cards.Card:
-    other = "informal" if tone == "formal" else "formal"
-    if tone.startswith(pc.CUSTOM):
-        other = "informal"
-    return cards.carousel(
+def pitch_card(pitch: str, tone: str) -> cards.Card:
+    """The pitch itself (narration) plus buttons to hear it in another voice."""
+    return cards.detail(
         "Try another voice",
-        [
-            cards.item(
-                other,
-                f"Rewrite it {other}",
-                action=f"remix_{other}",
-                subtitle=pc.voice(other)["label"],
-            )
-        ],
-        narration=f'Say "{other}" to hear the same pitch in the other voice.',
+        rows={"Voice": pc.voice(tone)["label"]},
+        ctas=_voice_ctas("remix", tone),
+        narration=pitch,
     )
+
+
+def remix_card(tone: str) -> cards.Card:  # kept for tests / callers
+    return pitch_card('Say "formal", "informal" or describe a voice to rewrite it.', tone)
 
 
 def _options(text: str) -> tuple[str, int]:
@@ -252,7 +252,7 @@ async def make_pitch(ctx, session: str, text: str, tone: str):
     urls = find_urls(text)[:3]
     ctx.storage.set(_key(session, "last"), text)
     if urls and await _store_up():
-        return [await pipeline_reply(ctx, "", text, tone=tone), remix_card(tone)]
+        return pitch_card(await pipeline_reply(ctx, "", text, tone=tone), tone)
     if not llm.available():
         return "Add ASI_ONE_API_KEY to .env so I can write pitches."
     material = await _material_from_links(urls) if urls else text
@@ -265,7 +265,7 @@ async def make_pitch(ctx, session: str, text: str, tone: str):
         f"**{pc.voice(tone)['label']} pitch** ({length} s, for {audience}). "
         "Quick draft, not fact-checked."
     )
-    return [head + "\n\n" + " ".join(sentences), remix_card(tone)]
+    return pitch_card(head + "\n\n" + " ".join(sentences), tone)
 
 
 @agent.on_text
@@ -331,10 +331,11 @@ VOICE_EXAMPLES = (
 async def voice_custom(ctx, msg, sel):
     """Prompt for a custom voice; the next message is taken as its description."""
     ctx.storage.set(_key(msg.session, "await_voice"), True)
-    return cards.carousel(
+    return cards.detail(
         "Describe your voice",
-        [
-            cards.item(f"v{i}", ex, action="voice_example", subtitle="Tap to use this voice")
+        rows={"How": "Type who the pitch should sound like, or tap an example"},
+        ctas=[
+            cards.cta(ex.capitalize(), "voice_example", id=f"v{i}")
             for i, ex in enumerate(VOICE_EXAMPLES)
         ],
         narration=(
