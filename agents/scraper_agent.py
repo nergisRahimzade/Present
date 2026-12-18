@@ -9,6 +9,8 @@ Coby's ASI:One chat agent lives separately in agents/scraper/agent.py.
 """
 
 from __future__ import annotations
+from pydantic import BaseModel
+from fetch_hackkit import ASI1, ASI1Error
 
 import asyncio
 import re
@@ -33,27 +35,46 @@ class Ack(Model):
     job_id: str
 
 
-def build_brief(sources: list[tuple[str, str]]) -> dict:
-    """Rule-based brief; each field keeps the URL it came from."""
-    brief = {"name": None, "summary": None, "features": [], "tech": []}
-    for url, text in sources:
-        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-        if text.startswith("[") and "]" in lines[0]:  # dependency file
-            for ln in lines[1:]:
-                m = re.match(r'^"?([A-Za-z0-9_.\-@/]+)"?\s*[:=<>~!\[]?', ln)
-                if m and m.group(1) not in {"{", "}", "[project]", "dependencies"}:
-                    brief["tech"].append({"value": m.group(1), "source": url})
-            continue
-        for ln in lines:
-            if ln.startswith("#") and not brief["name"]:
-                brief["name"] = {"value": ln.lstrip("# ").strip(), "source": url}
-            elif re.match(r"^[-*]\s+", ln):
-                brief["features"].append({"value": re.sub(r"^[-*]\s+", "", ln), "source": url})
-            elif not brief["summary"] and len(ln) > 40 and not ln.startswith(("!", "<", "[")):
-                brief["summary"] = {"value": ln, "source": url}
-    brief["features"] = brief["features"][:8]
-    brief["tech"] = brief["tech"][:15]
-    return brief
+class BriefField(BaseModel):
+    value: str
+    chunk_id: str
+
+
+class LLMBrief(BaseModel):
+    name: BriefField
+    summary: BriefField
+    features: list[BriefField]
+    tech: list[BriefField]
+
+
+async def build_brief(chunks: list[dict]) -> dict:
+    """LLM-based brief; each field keeps the URL it came from."""
+    empty = {"name": None, "summary": None, "features": [], "tech": []}
+    if not chunks:
+        return empty
+
+    url_by_id = {c["chunk_id"]: c["url"] for c in chunks}
+    context = "\n\n".join(f"[{c['chunk_id']}] (from {c['url']})\n{c['text']}" for c in chunks)
+    prompt = (
+        "Read these chunks of a project's docs. Fill in a brief: the project's "
+        "name, a one-sentence summary, up to 8 key features, and up to 15 tech "
+        "stack items. For every field, pick the chunk_id that best supports it.\n\n"
+        + context
+    )
+    try:
+        result = await ASI1().structured(prompt, LLMBrief)
+    except ASI1Error:
+        return empty  # LLM unavailable — demo should still not crash
+
+    def entry(f: BriefField) -> dict:
+        return {"value": f.value, "source": url_by_id.get(f.chunk_id, "")}
+
+    return {
+        "name": entry(result.name),
+        "summary": entry(result.summary),
+        "features": [entry(f) for f in result.features[:8]],
+        "tech": [entry(f) for f in result.tech[:15]],
+    }
 
 
 async def run_job(ctx: Context, req: JobRequest) -> None:
@@ -83,7 +104,7 @@ async def run_job(ctx: Context, req: JobRequest) -> None:
     for url, text in sources:
         chunks.extend(chunk(url, text, len(chunks)))
     await jobstore.put(job_id, "chunks", chunks)
-    brief = build_brief(sources)
+    brief = await build_brief(chunks)
     brief.update({"length_sec": req.length_sec, "audience": req.audience, "urls": req.urls})
     await jobstore.put(job_id, "brief", brief)
     await jobstore.event(job_id, NAME, f"Brief ready from {len(chunks)} chunks")

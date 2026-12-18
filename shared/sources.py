@@ -80,7 +80,18 @@ async def fetch_url(client: httpx.AsyncClient, url: str) -> list[tuple[str, str]
 
 
 URL_RE = re.compile(r"https?://[^\s<>()\"']+")
+BARE_DOMAIN_RE = re.compile(
+    r"\b(?:[a-zA-Z0-9-]+\.)+(?:com|org|net|io|ai|dev|app|co|edu|gov|info|xyz)\b"
+    r"(?:/[^\s<>()\"']*)?",
+    re.IGNORECASE,
+)
 
 
 def find_urls(text: str) -> list[str]:
-    return [u.rstrip(".,;)") for u in URL_RE.findall(text)]
+    urls = [u.rstrip(".,;)") for u in URL_RE.findall(text)]
+    scheme_spans = [m.span() for m in URL_RE.finditer(text)]
+    for m in BARE_DOMAIN_RE.finditer(text):
+        if any(s <= m.start() < e for s, e in scheme_spans):
+            continue  # already caught by the full-URL match above
+        urls.append("https://" + m.group().rstrip(".,;)"))
+    return urls

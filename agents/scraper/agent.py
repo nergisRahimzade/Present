@@ -28,10 +28,12 @@ async def on_text(ctx, msg):
     if brief is None:
         return f"Couldn't read any of those links: {', '.join(failed)}"
     warn = f"\n(couldn't read: {', '.join(failed)})" if failed else ""
-    return cards.info(
-        "Brief ready",
-        rows={"Problem": brief.problem.value, "Solution": brief.solution.value},
-        narration=f"Built a brief from {len(urls) - len(failed)}/{len(urls)} links.{warn}",
+    return (
+        f"**Problem:** {brief.problem.value}\n\n"
+        f"**Solution:** {brief.solution.value}\n\n"
+        f"**Features:** {', '.join(f.value for f in brief.features)}\n\n"
+        f"**Tech stack:** {', '.join(t.value for t in brief.tech_stack)}\n\n"
+        f"Built from {len(urls) - len(failed)}/{len(urls)} links.{warn}"
     )
 
 # --- Pipeline entry point (job store → scraper → Pitch) ---

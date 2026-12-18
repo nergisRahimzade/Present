@@ -10,7 +10,14 @@ Two modes, chosen by AGENT_MODE in .env:
   SCRAPER_SEED / PITCH_SEED / VERIFIER_SEED / TTS_SEED and AGENTVERSE_API_KEY.
 """
 
+
 from __future__ import annotations
+
+import asyncio
+try:
+    asyncio.get_event_loop()
+except RuntimeError:
+    asyncio.set_event_loop(asyncio.new_event_loop())
 
 import os
 from pathlib import Path
