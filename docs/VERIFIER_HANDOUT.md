@@ -127,10 +127,17 @@ It passed on macOS (UTF-8 by default). It also passed on Windows whenever
 The fix: the probe and the smoke test write UTF-8, and the probe exits even if
 printing fails. Results with the fix: 12/12 keyless and 12/12 with the real LLM.
 
-## Open question for the team
+## Decision: how people and agents reach the Verifier
 
-The spec asks us to decide whether ASI:One discovery needs an **extra** chat-protocol
-handler for standalone mode. Today the Verifier already answers ASI:One chat. Paste a
-claim and links, and it replies with verdicts and quotes (`shared/bought.py` →
-`verify_chat_layers`). `VerifyRequest` is the structured, agent-to-agent version. So
-far I have built nothing more. Do we want a separate handler?
+Two entry points, no extra chat handler:
+
+- **ASI:One users → chat protocol.** ASI:One only speaks the chat protocol. The Verifier
+  already answers it (`BoughtChat` in `agents/verifier_agent.py` → `verify_chat_layers`).
+  Paste a claim and up to 3 links and you get each atomic claim's verdict, the exact
+  quote, the source and a confidence.
+- **Other agents → `VerifyRequest` / `VerifyResponse`** (`agents/verifier/standalone_messages.py`).
+  Structured, at most 20 claims and 3 links, one result per claim
+  `{claim, verdict, quote, url}`.
+
+For ASI:One to find it, the agent must run in mailbox mode with its Agentverse profile
+(`docs/agents/verifier.md`) published; see `docs/MARKETPLACE.md`.
