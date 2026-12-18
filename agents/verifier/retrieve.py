@@ -1,77 +1,32 @@
-"""Layer 2: evidence retrieval.
+"""Layer 2: evidence retrieval (VERIFIER_SPEC §7).
 
-Hybrid search over the job's chunks: BM25 keyword scores (rank_bm25) plus
-embedding cosine similarity in numpy. Each claim gets its top 3 chunks. No
-vector database: a job has tens of chunks, so everything fits in memory.
+For each claim, the TOP_K chunks most likely to prove or disprove it:
+- BM25 over the job's chunks finds exact names and numbers ("fastapi", "87%")
+- embedding cosine similarity finds paraphrases
+- the two rankings are combined with reciprocal rank fusion:
+  rrf = 1/(RRF_K + bm25 rank) + 1/(RRF_K + embedding rank)
 
-- BM25 finds exact names and numbers ("fastapi", "72%").
-- Embeddings find paraphrases ("turns links into a pitch" vs "generates a
-  speech from your URLs").
+Chunk embeddings are computed once per job and cached in memory; claims are
+embedded in one batch. No vector database: a job has tens of chunks.
 
-Embeddings come from a small local model (model2vec), because ASI:One has no
-embeddings endpoint. If the model can't load, retrieval falls back to BM25 only.
+BM25Plus, not the spec's BM25Okapi: Okapi's IDF is 0 for a word found in half
+the chunks (and floored for more), so with the 2-5 chunks of a small project
+keyword matching stops working. Plus keeps every IDF positive. Same library.
 """
 
 from __future__ import annotations
 
-import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Protocol
 
 import numpy as np
 from rank_bm25 import BM25Plus
 
+from .config import RRF_K, TOP_K
 from .models import Chunk, Claim
 
-log = logging.getLogger(__name__)
-
-TOP_K = 3
-BM25_WEIGHT = 0.5  # the rest is cosine similarity
-EMBEDDING_MODEL = "minishlab/potion-base-8M"
-
-_TOKEN = re.compile(r"[a-z0-9]+(?:[.\-_][a-z0-9]+)*")
-_STOP = {
-    "a",
-    "an",
-    "and",
-    "are",
-    "as",
-    "at",
-    "be",
-    "by",
-    "can",
-    "for",
-    "from",
-    "has",
-    "have",
-    "in",
-    "is",
-    "it",
-    "its",
-    "of",
-    "on",
-    "or",
-    "our",
-    "that",
-    "the",
-    "their",
-    "this",
-    "to",
-    "was",
-    "we",
-    "with",
-    "will",
-    "you",
-    "your",
-}
-
-
-class Embedder(Protocol):
-    """Turns texts into vectors, one row per text (model2vec's StaticModel fits)."""
-
-    def encode(self, texts: list[str]) -> np.ndarray: ...
+Embed = Callable[[list[str]], Awaitable[np.ndarray]]
 
 
 @dataclass(frozen=True)
@@ -79,62 +34,60 @@ class Hit:
     """One retrieved chunk for a claim."""
 
     chunk: Chunk
-    score: float  # hybrid score, 0-1
-    bm25: float  # BM25 score scaled to 0-1 across this claim's chunks (min-max)
-    cosine: float | None  # embedding similarity, 0-1; None without an embedder
+    score: float  # reciprocal rank fusion score
+    bm25: float  # raw BM25 score
+    cosine: float | None  # embedding similarity; None without embeddings
 
 
 def tokenize(text: str) -> list[str]:
-    """Lowercase words, keeping names like fetch.ai, rank_bm25 and 3.11 whole."""
-    return [t for t in _TOKEN.findall(text.lower()) if t not in _STOP]
+    """Lowercase; split on anything but letters, digits, '.', '%', '+'; strip trailing '.'.
+
+    Keeps 87%, 3.5, c++ and next.js whole.
+    """
+    tokens = (t.rstrip(".") for t in re.split(r"[^\w.%+]+|_+", text.lower()))
+    return [t for t in tokens if t]
 
 
-def _unit_rows(vectors: np.ndarray) -> np.ndarray:
-    norms = np.linalg.norm(vectors, axis=1, keepdims=True)
-    return vectors / np.where(norms == 0, 1, norms)
+def _ranks(scores: np.ndarray) -> np.ndarray:
+    """1-based rank of each entry, best first; ties keep source order."""
+    order = np.argsort(-scores, kind="stable")
+    ranks = np.empty(len(scores), dtype=int)
+    ranks[order] = np.arange(1, len(scores) + 1)
+    return ranks
 
 
 def retrieve(
     claims: Sequence[Claim],
     chunks: Sequence[Chunk],
-    embedder: Embedder | None = None,
+    chunk_vecs: np.ndarray | None = None,
+    claim_vecs: np.ndarray | None = None,
     k: int = TOP_K,
 ) -> dict[str, list[Hit]]:
-    """Top-k chunks for every claim, best first, keyed by claim_id.
+    """Top-k chunks for every claim, best first, keyed by claim_id. Pure and fast.
 
-    Blocking (CPU work): call it with asyncio.to_thread from async code.
+    chunk_vecs / claim_vecs are L2-normalised rows (from embed_for_job); without
+    them the ranking is BM25 only.
     """
     if not chunks or not claims:
         return {c.claim_id: [] for c in claims}
-
-    # BM25Plus, not BM25Okapi: Okapi's IDF is 0 for a word in half the chunks, so
-    # with 2-4 chunks (a short README and a page) keyword matching would do nothing.
     # An empty document can't be scored; a placeholder token keeps the corpus valid.
     bm25 = BM25Plus([tokenize(c.text) or ["_"] for c in chunks])
-
     cosine = None
-    if embedder is not None:
-        chunk_vecs = _unit_rows(np.asarray(embedder.encode([c.text for c in chunks])))
-        claim_vecs = _unit_rows(np.asarray(embedder.encode([c.text for c in claims])))
-        cosine = np.clip(claim_vecs @ chunk_vecs.T, 0, 1)  # claims x chunks
+    if chunk_vecs is not None and claim_vecs is not None:
+        cosine = claim_vecs @ chunk_vecs.T  # claims x chunks; rows are unit vectors
 
     out: dict[str, list[Hit]] = {}
     for row, claim in enumerate(claims):
         raw = np.asarray(bm25.get_scores(tokenize(claim.text)), dtype=float)
-        # Min-max: BM25Plus gives every chunk the same base score, so subtract it.
-        spread = raw.max() - raw.min()
-        keyword = (raw - raw.min()) / spread if spread > 0 else np.zeros(len(chunks))
-        if cosine is None:
-            hybrid = keyword
-        else:
-            hybrid = BM25_WEIGHT * keyword + (1 - BM25_WEIGHT) * cosine[row]
-        # Stable sort: ties keep source order.
-        order = np.argsort(-hybrid, kind="stable")[:k]
+        fused = 1.0 / (RRF_K + _ranks(raw))
+        if cosine is not None:
+            fused = fused + 1.0 / (RRF_K + _ranks(cosine[row]))
+        order = np.argsort(-fused, kind="stable")[:k]
         out[claim.claim_id] = [
             Hit(
                 chunk=chunks[i],
-                score=float(hybrid[i]),
-                bm25=float(keyword[i]),
+                score=float(fused[i]),
+                bm25=float(raw[i]),
                 cosine=None if cosine is None else float(cosine[row][i]),
             )
             for i in order
@@ -142,27 +95,39 @@ def retrieve(
     return out
 
 
+def retrieval_score(hits: Sequence[Hit]) -> float:
+    """The highest cosine similarity among the kept chunks, clipped to [0, 1] (0 without)."""
+    best = max((h.cosine for h in hits if h.cosine is not None), default=0.0)
+    return float(min(max(best, 0.0), 1.0))
+
+
 def as_evidence(hits: Mapping[str, list[Hit]]) -> dict[str, list[Chunk]]:
     """The judge's input: claim_id -> its retrieved chunks."""
     return {claim_id: [h.chunk for h in claim_hits] for claim_id, claim_hits in hits.items()}
 
 
-_embedder: Embedder | None = None
-_embedder_loaded = False
+# job_id -> (the chunk ids and texts it was computed for, L2-normalised vectors)
+_chunk_cache: dict[str, tuple[tuple[tuple[str, str], ...], np.ndarray]] = {}
 
 
-def default_embedder() -> Embedder | None:
-    """The local embedding model, loaded once. None (BM25 only) if it can't load.
+async def embed_for_job(
+    job_id: str | None, chunks: Sequence[Chunk], claims: Sequence[Claim], embed: Embed
+) -> tuple[np.ndarray, np.ndarray]:
+    """(chunk vectors, claim vectors). Chunks are embedded once per job and cached
+    (again only if the job's chunks change); claims in one batch call. Raises the
+    embedder's error: the caller falls back to BM25 only."""
+    key = tuple((c.chunk_id, c.text) for c in chunks)
+    cached = _chunk_cache.get(job_id) if job_id else None
+    if cached and cached[0] == key:
+        chunk_vecs = cached[1]
+    else:
+        chunk_vecs = await embed([c.text for c in chunks])
+        if job_id:
+            _chunk_cache[job_id] = (key, chunk_vecs)
+    claim_vecs = await embed([c.text for c in claims])
+    return chunk_vecs, claim_vecs
 
-    The first call downloads about 30 MB and takes a few seconds; blocking.
-    """
-    global _embedder, _embedder_loaded
-    if not _embedder_loaded:
-        _embedder_loaded = True
-        try:
-            from model2vec import StaticModel
 
-            _embedder = StaticModel.from_pretrained(EMBEDDING_MODEL)
-        except Exception as exc:  # noqa: BLE001 - any failure means BM25-only, never a crash
-            log.warning("Embeddings unavailable, retrieval uses BM25 only: %s", exc)
-    return _embedder
+def forget_job(job_id: str) -> None:
+    """Drop a finished job's cached chunk embeddings."""
+    _chunk_cache.pop(job_id, None)

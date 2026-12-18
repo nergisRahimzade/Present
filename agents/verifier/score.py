@@ -1,163 +1,133 @@
-"""Layer 5: scoring and the fix loop.
+"""Layer 5: confidence, groundedness and the fix loop (VERIFIER_SPEC §9).
 
-- confidence(): how sure the verifier is of one verdict, from the verdict, the
-  retrieval score and the code checks.
-- groundedness(): the share of claims that end supported.
-- failed_sentence_ids(): the sentences to send back in one FixRequest.
-- merge_versions(): version 2 re-verifies only rewritten sentences and keeps the
-  version 1 results for the rest. The loop runs at most once (the agent sends
-  Verified after version 2 whatever the score).
-- rejected_quotes(): every quote the quote check threw out, for the website.
-
-Opinions no source could settle (qualitative claims that end not_enough_info or
-unverifiable) don't count toward the score and are never sent back for a fix:
-"judges will love it" can't be proven, and rewriting it away helps nobody.
+- confidence(): unverifiable 0.0; code changed the verdict 0.5; else
+  round(0.5 + 0.5 * retrieval_score, 2).
+- groundedness(): supported / all claims of the full script; 1.0 with no claims.
+- failed_claim_ids(): contradicted, not_enough_info, mismatch, unverifiable.
+- next_step(): version 1 with failures -> "fix"; otherwise "verified" (at most
+  MAX_FIX_LOOPS fix loops; version 2 always ends in Verified).
+- changed_sentences() / carry_over(): version 2 re-verifies only sentences whose
+  text changed since version 1; the other sentences keep their claims.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from typing import Literal
 
-from .models import Claim, Judgment, VerifiedClaim
-from .retrieve import Hit
+from .config import MAX_FIX_LOOPS
+from .models import FAILED_VERDICTS, Chunk, Claim, Judgment, Sentence, VerifiedClaim
+from .retrieve import Hit, retrieval_score
 
-_CODE_CHECKS = {"number", "readme_vs_code"}
 
-
-def confidence(judgment: Judgment, hits: Sequence[Hit]) -> float:
-    """0-1. Starts from the verdict, then:
-
-    - supported / contradicted / mismatch: + up to 0.2 for how well the quoted
-      chunk matched the claim in retrieval
-    - not_enough_info: + up to 0.2 for how badly even the best chunk matched
-    - + 0.1 for a quote found word for word, - 0.15 if a quote was ever rejected
-    - + 0.1 for each code check (number, README vs code): they're deterministic
-    unverifiable is always 0.2.
-    """
+def confidence(judgment: Judgment, retrieval: float) -> float:
     if judgment.verdict == "unverifiable":
-        return 0.2
-    best = max((h.score for h in hits), default=0.0)
-    if judgment.verdict == "not_enough_info":
-        value = 0.5 + 0.2 * (1 - best)
-    else:
-        quoted = [h.score for h in hits if h.chunk.chunk_id == judgment.chunk_id]
-        value = 0.6 + 0.2 * (quoted[0] if quoted else 0.0)
-
-    quote_checks = [c for c in judgment.checks if c.name == "quote"]
-    if quote_checks and quote_checks[-1].passed and quote_checks[-1].score == 100:
-        value += 0.1
-    if any(not c.passed for c in quote_checks):
-        value -= 0.15
-    value += 0.1 * sum(c.name in _CODE_CHECKS for c in judgment.checks)
-    return round(min(max(value, 0.05), 0.99), 2)
+        return 0.0
+    if any(c.status == "changed" for c in judgment.checks):
+        return 0.5
+    return round(min(max(0.5 + 0.5 * retrieval, 0.0), 1.0), 2)
 
 
 def combine(
     claims: Sequence[Claim],
     judgments: Sequence[Judgment],
     hits: Mapping[str, Sequence[Hit]],
+    chunks: Sequence[Chunk],
     version: int,
 ) -> list[VerifiedClaim]:
-    """One VerifiedClaim per claim, in claim order."""
+    """One VerifiedClaim (a claims-table row) per claim, in claim order."""
     by_id = {j.claim_id: j for j in judgments}
+    url_of = {c.chunk_id: c.url for c in chunks}
     out = []
     for claim in claims:
         j = by_id[claim.claim_id]
+        conflict = j.conflict
+        if conflict is not None and conflict.chunk_a and not conflict.url_a:
+            conflict = conflict.model_copy(update={"url_a": url_of.get(conflict.chunk_a)})
         out.append(
             VerifiedClaim(
                 claim_id=claim.claim_id,
-                sentence_id=claim.sentence_id,
                 version=version,
+                sentence_id=claim.sentence_id,
                 text=claim.text,
                 type=claim.type,
+                entity=claim.entity,
+                judge_verdict=j.judge_verdict,
                 verdict=j.verdict,
                 quote=j.quote,
                 chunk_id=j.chunk_id,
+                url=url_of.get(j.chunk_id or ""),
                 reasoning=j.reasoning,
-                confidence=confidence(j, hits.get(claim.claim_id, [])),
+                confidence=confidence(j, retrieval_score(hits.get(claim.claim_id, []))),
                 checks=j.checks,
+                conflict=conflict,
             )
         )
     return out
 
 
-def counts_toward_score(claim: VerifiedClaim) -> bool:
-    """False for opinions no source settled; see the module docstring."""
-    return not (
-        claim.type == "qualitative" and claim.verdict in ("not_enough_info", "unverifiable")
-    )
-
-
 def groundedness(claims: Sequence[VerifiedClaim]) -> float:
-    """Share of counted claims that are supported, 0-1 (0 when nothing can be counted)."""
-    counted = [c for c in claims if counts_toward_score(c)]
-    if not counted:
-        return 0.0
-    return round(sum(c.verdict == "supported" for c in counted) / len(counted), 4)
+    """Share of supported claims over the full script, 0-1. No claims -> 1.0."""
+    if not claims:
+        return 1.0
+    return round(sum(c.verdict == "supported" for c in claims) / len(claims), 4)
 
 
-def failed_sentence_ids(claims: Sequence[VerifiedClaim]) -> list[str]:
-    """Sentences with at least one counted claim that isn't supported, in script order."""
-    failed: list[str] = []
-    for c in claims:
-        if counts_toward_score(c) and c.verdict != "supported" and c.sentence_id not in failed:
-            failed.append(c.sentence_id)
-    return failed
+def failed_claim_ids(claims: Sequence[VerifiedClaim]) -> list[str]:
+    return [c.claim_id for c in claims if c.verdict in FAILED_VERDICTS]
 
 
-def sentences_to_verify(
-    sentence_ids: Sequence[str], version: int, rewritten: Sequence[str] = ()
-) -> list[str]:
-    """Version 1: every sentence. Later versions: only rewritten sentences still in the script."""
-    if version <= 1:
-        return list(sentence_ids)
-    changed = set(rewritten)
-    return [s for s in sentence_ids if s in changed]
+def next_step(version: int, failed: Sequence[str]) -> Literal["fix", "verified"]:
+    return "fix" if failed and version <= MAX_FIX_LOOPS else "verified"
 
 
-def merge_versions(
-    previous: Sequence[VerifiedClaim],
-    fresh: Sequence[VerifiedClaim],
-    sentence_ids: Sequence[str],
+def changed_sentences(current: Sequence[Sentence], previous: Sequence[Sentence]) -> list[str]:
+    """Ids of sentences that are new or whose text differs from the previous version."""
+    before = {s.sentence_id: s.text.strip() for s in previous}
+    return [s.sentence_id for s in current if before.get(s.sentence_id) != s.text.strip()]
+
+
+def carry_over(
+    previous: Sequence[VerifiedClaim], current: Sequence[Sentence], changed: Sequence[str]
 ) -> list[VerifiedClaim]:
-    """The claims of the current script: fresh results for re-verified sentences,
-    earlier results for the others. Claims of sentences no longer in the script
-    (the Pitch agent dropped them) are left out. Ordered by sentence, then claim.
-    """
-    redone = {c.sentence_id for c in fresh}
-    position = {s: i for i, s in enumerate(sentence_ids)}
-    kept = [c for c in previous if c.sentence_id in position and c.sentence_id not in redone]
-    current = [c for c in [*kept, *fresh] if c.sentence_id in position]
-    return sorted(current, key=lambda c: position[c.sentence_id])  # stable within a sentence
+    """Previous claims of sentences still in the script and unchanged."""
+    keep = {s.sentence_id for s in current} - set(changed)
+    return [c for c in previous if c.sentence_id in keep]
+
+
+def in_script_order(
+    claims: Sequence[VerifiedClaim], sentences: Sequence[Sentence]
+) -> list[VerifiedClaim]:
+    position = {s.sentence_id: i for i, s in enumerate(sentences)}
+    kept = [c for c in claims if c.sentence_id in position]
+    return sorted(kept, key=lambda c: position[c.sentence_id])  # stable within a sentence
 
 
 def rejected_quotes(claims: Sequence[VerifiedClaim]) -> list[dict]:
-    """Every quote the quote check rejected, with what happened next.
+    """Every quote the quote check rejected, with what happened next (for the website).
 
-    outcome: "accepted on retry" | "not_enough_info on retry" | "rejected again"
-    | "unverifiable after retry".
+    outcome: "accepted on retry" | "rejected again" | "unverifiable after retry"
+    | "not_enough_info on retry"
     """
     out = []
     for claim in claims:
         quote_checks = [c for c in claim.checks if c.name == "quote"]
-        for i, check in enumerate(quote_checks):
-            if check.passed:
+        for i, qc in enumerate(quote_checks):
+            if qc.status != "fail":
                 continue
             nxt = quote_checks[i + 1] if i + 1 < len(quote_checks) else None
-            if nxt is None:
+            if nxt is not None:
+                outcome = "rejected again" if nxt.status == "fail" else "accepted on retry"
+            elif claim.verdict == "unverifiable":
                 outcome = "unverifiable after retry"
-            elif not nxt.passed:
-                outcome = "rejected again"
-            elif nxt.quote:
-                outcome = "accepted on retry"
             else:
                 outcome = "not_enough_info on retry"
             out.append(
                 {
                     "claim_id": claim.claim_id,
-                    "quote": check.quote,
-                    "chunk_id": check.chunk_id,
-                    "match_score": check.score,
+                    "quote": qc.quote,
+                    "chunk_id": qc.chunk_id,
+                    "match_score": qc.score,
                     "outcome": outcome,
                 }
             )

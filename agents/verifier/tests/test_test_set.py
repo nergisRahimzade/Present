@@ -3,9 +3,8 @@
 from collections import Counter
 
 import pytest
-from agents.verifier.retrieve import default_embedder
 from agents.verifier.test_set import CASES, SOURCES, TARGET, report, run
-from fakes import live_llm
+from fake_llm import live_llm
 
 
 def test_the_set_has_the_planned_mix() -> None:
@@ -24,6 +23,8 @@ def test_sources_include_dependency_files() -> None:
 
 @pytest.mark.live
 async def test_live_verifier_gets_at_least_eight_right() -> None:
-    results = await run(live_llm(), default_embedder())
+    from agents.verifier.llm import embed
+
+    results = await run(live_llm(), embed)
     print("\n" + report(results))
     assert sum(r.correct for r in results) >= TARGET

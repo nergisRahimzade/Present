@@ -12,10 +12,9 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 
-from .checks import apply_code_checks
-from .judge import judge_with_quote_check
-from .models import Chunk, Claim, ClaimType, StructuredLLM, Verdict
-from .retrieve import Embedder, as_evidence, retrieve
+from .models import Chunk, Claim, ClaimType, JsonLLM, Verdict
+from .retrieve import Embed
+from .verify import verify_claims
 
 TARGET = 8
 
@@ -92,18 +91,16 @@ class Result:
         return self.verdict == self.case.expected
 
 
-async def run(llm: StructuredLLM, embedder: Embedder | None = None) -> list[Result]:
+async def run(llm: JsonLLM, embed: Embed | None = None) -> list[Result]:
     """Layers 2-4 on every case (the cases are already atomic claims)."""
     claims = [
         Claim(claim_id=f"t{i}", sentence_id=f"t{i}", text=c.text, type=c.type)
         for i, c in enumerate(CASES, start=1)
     ]
-    hits = await asyncio.to_thread(retrieve, claims, SOURCES, embedder)
-    judgments = await judge_with_quote_check(claims, as_evidence(hits), llm)
-    judgments = apply_code_checks(claims, judgments, SOURCES)
+    verified = await verify_claims(claims, SOURCES, llm, embed=embed, job_id="test-set")
     return [
-        Result(case, j.verdict, j.quote, j.reasoning)
-        for case, j in zip(CASES, judgments, strict=True)
+        Result(case, v.verdict, v.quote, v.reasoning)
+        for case, v in zip(CASES, verified, strict=True)
     ]
 
 
@@ -121,13 +118,11 @@ def report(results: list[Result]) -> str:
 
 async def _main() -> None:
     from dotenv import find_dotenv, load_dotenv
-    from fetch_hackkit import ASI1
 
-    from .retrieve import default_embedder
+    from .llm import LLMClient, embed
 
     load_dotenv(find_dotenv(usecwd=True))
-    results = await run(ASI1(), await asyncio.to_thread(default_embedder))
-    print(report(results))
+    print(report(await run(LLMClient(), embed)))
 
 
 if __name__ == "__main__":

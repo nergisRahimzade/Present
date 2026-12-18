@@ -1,43 +1,36 @@
-"""Layer 4: code checks that can override the judge.
+"""Layer 4: code checks that can override the judge (VERIFIER_SPEC §8.1-8.5).
 
-- Quote check: the quote must appear in its chunk (rapidfuzz partial ratio >= 90).
-  The retry and the unverifiable verdict live in judge.judge_with_quote_check.
-- Number check: the numbers in a supported claim must appear in its quote.
-- README vs code: a tech claim is checked against the dependency files
-  (requirements.txt, pyproject.toml, package.json), not only the README.
-- Cross-source conflicts (mismatch from two sources' values): not built yet.
+Order: quote (8.1, inside judge.judge_with_quote_check, because a failed quote
+is re-judged) -> number (8.2) -> dependency (8.3) -> conflict (8.4).
+Once a claim is unverifiable, no later check changes it.
 
-apply_code_checks() runs the number and README vs code checks after the judge.
-
-Checks are plain functions with no LLM calls, so they're fast and testable.
+Every check is a plain function with no LLM call. Each records a CheckResult
+{name, status: pass|fail|changed|skipped, ...} on the claim; "changed" means
+code overrode the judge (the judge's verdict stays in judge_verdict).
 """
 
 from __future__ import annotations
 
-import json
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from rapidfuzz import fuzz
 
-from .models import CheckResult, Chunk, Claim, Judgment
+from .config import FUZZ_THRESHOLD, QUOTE_MAX_WORDS
+from .deps import Dependencies, dependencies, line_with, lookup
+from .models import CheckResult, Chunk, Claim, Conflict, Judgment, check
 
-QUOTE_MATCH_THRESHOLD = 90
+# --- 8.1 Quote check -----------------------------------------------------------------
 
 # Characters scraped pages and LLMs write differently; each maps to one character.
-_SAME_CHARS = str.maketrans(
-    {
-        "\u2018": "'",
-        "\u2019": "'",
-        "\u201c": '"',
-        "\u201d": '"',
-        "\u2013": "-",
-        "\u2014": "-",
-        "\u00a0": " ",
-    }
-)
-_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+_SAME_CHARS = {
+    "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u2032": "'",
+    "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u2033": '"',
+    "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-",
+    "\u2015": "-", "\u2212": "-",
+}  # fmt: skip
 
 
 @dataclass
@@ -48,51 +41,55 @@ class QuoteCheck:
     source_text: str = ""  # the passage as it is in the chunk, when found
 
 
-def _normalize(text: str) -> tuple[str, list[int]]:
-    """Lowercase, unify quotes and dashes, collapse whitespace.
+def normalize(text: str) -> tuple[str, list[int]]:
+    """NFKC, curly quotes -> straight, dashes -> '-', collapsed whitespace, lowercase.
 
     Also returns, for each character of the result, its index in the original
     text, so a match can be cut out of the original chunk.
     """
     chars: list[str] = []
     index: list[int] = []
-    for i, ch in enumerate(text.translate(_SAME_CHARS)):
-        if ch.isspace():
-            if chars and chars[-1] != " ":
-                chars.append(" ")
+    for i, original in enumerate(text):
+        for ch in unicodedata.normalize("NFKC", original):
+            ch = _SAME_CHARS.get(ch, ch)
+            if ch.isspace():
+                if chars and chars[-1] != " ":
+                    chars.append(" ")
+                    index.append(i)
+                continue
+            for low in ch.lower():
+                chars.append(low)
                 index.append(i)
-            continue
-        lower = ch.lower()
-        chars.append(lower if len(lower) == 1 else ch)
-        index.append(i)
     while chars and chars[-1] == " ":
         chars.pop()
         index.pop()
     return "".join(chars), index
 
 
-def _numbers(text: str) -> list[str]:
-    return _NUMBER.findall(text)
+_DIGITS = re.compile(r"\d+(?:[.,]\d+)*")
 
 
 def check_quote(judgment: Judgment, evidence: Mapping[str, list[Chunk]]) -> QuoteCheck:
     """Does the judgment's quote really appear in its chunk?
 
-    Only supported and contradicted verdicts need a quote; other verdicts pass.
-    The chunk must be one of the claim's own evidence chunks.
+    Only supported / contradicted need a quote; other verdicts pass. The chunk must
+    be one of the claim's own evidence chunks.
     """
     if judgment.verdict not in ("supported", "contradicted"):
         return QuoteCheck(True, 100, "no quote needed")
-
     chunks = {c.chunk_id: c for c in evidence.get(judgment.claim_id, [])}
-    chunk = chunks.get(judgment.chunk_id or "")
-    if chunk is None:
-        return QuoteCheck(False, 0, f"chunk {judgment.chunk_id!r} is not in this claim's evidence")
+    return quote_in_chunk(judgment.quote, chunks.get(judgment.chunk_id or ""), judgment.chunk_id)
 
-    quote, _ = _normalize(judgment.quote)
-    source, index = _normalize(chunk.text)
+
+def quote_in_chunk(quote_text: str, chunk: Chunk | None, chunk_id: str | None) -> QuoteCheck:
+    if chunk is None:
+        return QuoteCheck(False, 0, f"chunk {chunk_id!r} is not in this claim's evidence")
+    quote, _ = normalize(quote_text)
+    source, index = normalize(chunk.text)
     if not quote:
         return QuoteCheck(False, 0, "no quote given")
+    if len(quote_text.split()) > QUOTE_MAX_WORDS:
+        return QuoteCheck(False, 0, f"quote is longer than {QUOTE_MAX_WORDS} words")
     if len(quote) > len(source):
         # partial_ratio would match the chunk inside a longer, padded quote.
         return QuoteCheck(False, 0, "quote is longer than its chunk")
@@ -102,330 +99,212 @@ def check_quote(judgment: Judgment, evidence: Mapping[str, list[Chunk]]) -> Quot
         end, score = start + len(quote), 100.0
     else:
         match = fuzz.partial_ratio_alignment(quote, source)
-        if match is None or match.score < QUOTE_MATCH_THRESHOLD:
+        if match is None or match.score < FUZZ_THRESHOLD:
             score = match.score if match else 0
             return QuoteCheck(False, score, f"quote not found in chunk (score {score:.0f})")
         start, end, score = match.dest_start, match.dest_end, match.score
 
     source_text = chunk.text[index[start] : index[end - 1] + 1]
     # A near match may hide a changed number ("90%" quoted, "72%" in the source).
-    if _numbers(quote) != _numbers(source_text.lower()):
+    if _DIGITS.findall(quote) != _DIGITS.findall(normalize(source_text)[0]):
         return QuoteCheck(False, score, "quote's numbers differ from the source")
     return QuoteCheck(True, score, f"found in chunk (score {score:.0f})", source_text)
 
 
-# --- Number check -----------------------------------------------------------------
+# --- 8.2 Number check ----------------------------------------------------------------
 
-# "one" is left out: "the one tool you need" is not a count.
-_WORD_NUMBERS = {
-    "zero": "0",
-    "two": "2",
-    "three": "3",
-    "four": "4",
-    "five": "5",
-    "six": "6",
-    "seven": "7",
-    "eight": "8",
-    "nine": "9",
-    "ten": "10",
-    "eleven": "11",
-    "twelve": "12",
-}
-_WORD_NUMBER = re.compile(r"\b(" + "|".join(_WORD_NUMBERS) + r")\b", re.IGNORECASE)
+_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"]  # fmt: skip
+_WORD_VALUES = {w: float(i) for i, w in enumerate(_WORDS) if i >= 1}
+_NUMBER = re.compile(
+    r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?"  # 1,000 · 3.5 · 95
+    r"(?:\s*(%)|\s+(percent)\b|([kKmM])\b)?"  # 95% · 95 percent · 2k · 1.5M
+    r"|\b(" + "|".join(_WORD_VALUES) + r")\b",  # one-twenty
+    re.IGNORECASE,
+)
+_SCALE = {"k": 1_000.0, "m": 1_000_000.0}
 
 
-def numbers_in(text: str) -> set[str]:
-    """Numbers in a text, normalized: "1,000" -> "1000", "three" -> "3". Units are ignored."""
-    found = {n.replace(",", "") for n in _NUMBER.findall(text)}
-    found |= {_WORD_NUMBERS[w.lower()] for w in _WORD_NUMBER.findall(text)}
+def numbers_in(text: str) -> set[float]:
+    """Numbers in a text as floats: "1,000" -> 1000, "2k" -> 2000, "95 percent" -> 95,
+    "three" -> 3. Units other than k / M are ignored."""
+    found: set[float] = set()
+    for whole, frac, _pct, _percent, suffix, word in _NUMBER.findall(text):
+        if word:
+            found.add(_WORD_VALUES[word.lower()])
+            continue
+        value = float(whole.replace(",", "") + (frac or ""))
+        if suffix:
+            value *= _SCALE[suffix.lower()]
+        found.add(round(value, 9))
     return found
 
 
-def number_check(claim: Claim, judgment: Judgment) -> tuple[CheckResult, Judgment] | None:
-    """A supported claim's numbers must all be in its quote.
+def _fmt(values: set[float]) -> str:
+    return ", ".join(f"{v:g}" for v in sorted(values))
 
-    Different numbers in the quote make it contradicted; a quote with no numbers
-    doesn't back the number, so the claim becomes not_enough_info. Returns None
-    when there's nothing to check (not supported, or no numbers in the claim).
+
+def number_check(claim: Claim, judgment: Judgment) -> tuple[CheckResult, Judgment] | None:
+    """Every number in a supported claim must be among the quote's numbers.
+
+    Other numbers in the quote -> contradicted; no numbers in the quote ->
+    not_enough_info. None when it doesn't apply (not supported, or no numbers).
     """
     claimed = numbers_in(claim.text)
     if judgment.verdict != "supported" or not claimed:
         return None
     quoted = numbers_in(judgment.quote)
-    missing = sorted(claimed - quoted)
+    missing = claimed - quoted
     if not missing:
-        detail = f"{', '.join(sorted(claimed))} found in the quote"
-        return CheckResult(name="number", result="pass", detail=detail), judgment
+        return check("number", "pass", f"{_fmt(claimed)} found in the quote"), judgment
     if quoted:
-        detail = f"claim says {', '.join(missing)}, source says {', '.join(sorted(quoted))}"
+        detail = f"claim says {_fmt(missing)}, source says {_fmt(quoted)}"
         verdict = "contradicted"
     else:
-        detail = f"the quote doesn't state {', '.join(missing)}"
+        detail = f"the quote doesn't state {_fmt(missing)}"
         verdict = "not_enough_info"
-    check = CheckResult(name="number", result="fail", detail=detail)
-    return check, judgment.model_copy(
+    return check("number", "changed", detail), judgment.model_copy(
         update={"verdict": verdict, "reasoning": f"Number check: {detail}."}
     )
 
 
-# --- README vs code check ------------------------------------------------------------
-
-DEPENDENCY_FILES = {"requirements.txt": "py", "pyproject.toml": "py", "package.json": "js"}
-
-# Technologies a pitch may name, the packages that prove them, by ecosystem.
-# A tech is only judged when the repo has a dependency file of its ecosystem, so a
-# Python-only repo is never failed for "built with React".
-_TECH: list[tuple[str, str, dict[str, set[str]]]] = [
-    # (regex in the claim, package to report, {ecosystem: packages that prove it})
-    (r"fast ?api", "fastapi", {"py": {"fastapi"}}),
-    (r"flask", "flask", {"py": {"flask"}}),
-    (r"django", "django", {"py": {"django"}}),
-    (r"lang ?chain", "langchain", {"py": {"langchain*"}, "js": {"langchain", "@langchain/*"}}),
-    (r"lang ?graph", "langgraph", {"py": {"langgraph"}, "js": {"@langchain/langgraph"}}),
-    (r"llama ?index", "llama-index", {"py": {"llama-index*"}, "js": {"llamaindex"}}),
-    (r"uagents|fetch\.ai|agentverse", "uagents", {"py": {"uagents*", "fetch-hackkit"}}),
-    (r"numpy", "numpy", {"py": {"numpy"}}),
-    (r"pandas", "pandas", {"py": {"pandas"}}),
-    (r"py ?torch", "torch", {"py": {"torch"}}),
-    (r"tensor ?flow", "tensorflow", {"py": {"tensorflow*"}, "js": {"@tensorflow/*"}}),
-    (r"scikit-learn|sklearn", "scikit-learn", {"py": {"scikit-learn"}}),
-    (r"hugging ?face|transformers", "transformers", {"py": {"transformers"}}),
-    (r"openai|gpt-?\d", "openai", {"py": {"openai"}, "js": {"openai"}}),
-    (r"anthropic|claude", "anthropic", {"py": {"anthropic"}, "js": {"@anthropic-ai/sdk"}}),
-    (r"streamlit", "streamlit", {"py": {"streamlit"}}),
-    (r"gradio", "gradio", {"py": {"gradio"}}),
-    (r"pydantic", "pydantic", {"py": {"pydantic"}}),
-    (r"sqlalchemy", "sqlalchemy", {"py": {"sqlalchemy"}}),
-    (r"postgres(?:ql)?", "psycopg", {"py": {"psycopg*", "asyncpg"}, "js": {"pg", "postgres"}}),
-    (r"mongo(?:db)?", "pymongo", {"py": {"pymongo", "motor"}, "js": {"mongodb", "mongoose"}}),
-    (r"redis", "redis", {"py": {"redis"}, "js": {"redis", "ioredis"}}),
-    (r"supabase", "supabase", {"py": {"supabase"}, "js": {"@supabase/supabase-js"}}),
-    (r"firebase", "firebase", {"py": {"firebase-admin"}, "js": {"firebase", "firebase-admin"}}),
-    (r"stripe", "stripe", {"py": {"stripe"}, "js": {"stripe", "@stripe/*"}}),
-    (r"playwright", "playwright", {"py": {"playwright"}, "js": {"playwright", "@playwright/*"}}),
-    (r"react", "react", {"js": {"react"}}),
-    (r"next\.?js", "next", {"js": {"next"}}),
-    (r"vue", "vue", {"js": {"vue"}}),
-    (r"svelte", "svelte", {"js": {"svelte", "@sveltejs/*"}}),
-    (r"angular", "@angular/core", {"js": {"@angular/core"}}),
-    (r"vite", "vite", {"js": {"vite"}}),
-    (r"tailwind", "tailwindcss", {"js": {"tailwindcss", "@tailwindcss/*"}}),
-    (r"express", "express", {"js": {"express"}}),
-    (r"typescript", "typescript", {"js": {"typescript"}}),
-    (r"three\.?js", "three", {"js": {"three"}}),
-    (r"socket\.?io", "socket.io", {"js": {"socket.io", "socket.io-client"}}),
-]
+# --- 8.3 Dependency check (README vs code) -------------------------------------------
 
 
-def _norm_package(name: str) -> str:
-    return name.strip().lower().replace("_", "-")
+def dependency_check(
+    claim: Claim, judgment: Judgment, deps: Dependencies
+) -> tuple[CheckResult, Judgment] | None:
+    """The §8.3 table, for tech claims. None for other claim types."""
+    if claim.type != "tech":
+        return None
+    found = lookup(claim.entity, claim.text, deps)
+    fields = {"package": found.package, "file": found.file, "searched": found.searched or None}
 
+    if judgment.verdict == "unverifiable":
+        return check("readme_vs_code", "skipped", "claim is unverifiable", **fields), judgment
+    if found.outcome == "skipped":
+        return check("readme_vs_code", "skipped", found.detail, **fields), judgment
+    if judgment.verdict == "contradicted":
+        detail = f"{found.detail}; the judge's contradicted verdict stands"
+        return check("readme_vs_code", "skipped", detail, **fields), judgment
 
-def _dependency_file(chunk: Chunk) -> str | None:
-    """requirements.txt / pyproject.toml / package.json if the chunk is one, else None."""
-    base = chunk.url.split("?")[0].split("#")[0].rstrip("/").rsplit("/", 1)[-1].lower()
-    if base in DEPENDENCY_FILES:
-        return base
-    first = chunk.text.lstrip().split("\n", 1)[0].strip()  # the scraper adds "[name]"
-    return first[1:-1] if first.startswith("[") and first[1:-1] in DEPENDENCY_FILES else None
-
-
-def _packages_in(file: str, text: str) -> set[str]:
-    """Package names declared in a dependency file (or one chunk of it)."""
-    if file == "requirements.txt":
-        names = set()
-        for line in text.splitlines():
-            line = line.split("#", 1)[0].strip()
-            match = re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*", line)
-            if match and not line.startswith(("-", "[")):
-                names.add(match.group(0))
-        return {_norm_package(n) for n in names}
-    if file == "package.json":
-        body = text.split("\n", 1)[1] if text.lstrip().startswith("[package.json]") else text
-        try:
-            data = json.loads(body)
-            names = {
-                n
-                for key in ("dependencies", "devDependencies", "peerDependencies")
-                for n in data.get(key, {})
+    if found.outcome == "found":
+        if judgment.verdict == "supported":
+            return check("readme_vs_code", "pass", found.detail, **fields), judgment
+        # not_enough_info: the dependency file proves what the README didn't
+        assert found.chunk is not None
+        upgraded = judgment.model_copy(
+            update={
+                "verdict": "supported",
+                "quote": line_with(found.chunk, found.package or ""),
+                "chunk_id": found.chunk.chunk_id,
+                "reasoning": f"Dependency check: {found.detail}.",
             }
-        except (json.JSONDecodeError, AttributeError):  # a chunk of a long file
-            names = set(re.findall(r'"(@?[\w.-]+(?:/[\w.-]+)?)"\s*:\s*"[\^~<>=*\d]', text))
-        return {_norm_package(n) for n in names}
-    return _pyproject_packages(text)
+        )
+        return check("readme_vs_code", "changed", found.detail, result="pass", **fields), upgraded
+
+    # missing from dependency files of its ecosystem
+    if judgment.verdict == "supported":
+        conflict = Conflict(
+            quote_a=judgment.quote,
+            chunk_a=judgment.chunk_id,
+            quote_b=f"not found in {', '.join(found.searched)}",
+        )
+        mismatch = judgment.model_copy(
+            update={
+                "verdict": "mismatch",
+                "conflict": conflict,
+                "reasoning": f"README vs code: {found.detail}.",
+            }
+        )
+        return check("readme_vs_code", "changed", found.detail, **fields), mismatch
+    return check("readme_vs_code", "fail", found.detail, **fields), judgment
 
 
-_REQUIREMENT = re.compile(r"""["']([A-Za-z0-9][A-Za-z0-9._-]*)""")
+# --- 8.4 Cross-source conflict check -------------------------------------------------
 
 
-def _pyproject_packages(text: str) -> set[str]:
-    """Packages in pyproject.toml dependency lists and dependency sections only.
+def conflict_check(
+    claim: Claim, judgment: Judgment, evidence: Mapping[str, list[Chunk]]
+) -> tuple[CheckResult, Judgment] | None:
+    """Confirm the judge's conflict: two quotes found in their chunks, different URLs,
+    and for numeric claims different numbers. Then mismatch; otherwise drop it."""
+    raw = judgment.conflict
+    if raw is None or raw.chunk_b is None:  # none, or the dependency check's own conflict
+        return None
+    if judgment.verdict == "unverifiable":
+        return None
+    chunks = {c.chunk_id: c for c in evidence.get(judgment.claim_id, [])}
+    a = quote_in_chunk(raw.quote_a, chunks.get(raw.chunk_a or ""), raw.chunk_a)
+    b = quote_in_chunk(raw.quote_b, chunks.get(raw.chunk_b or ""), raw.chunk_b)
+    problem = ""
+    if not a.passed:
+        problem = f"quote a: {a.detail}"
+    elif not b.passed:
+        problem = f"quote b: {b.detail}"
+    elif chunks[raw.chunk_a or ""].url == chunks[raw.chunk_b or ""].url:
+        problem = "both quotes come from the same URL"
+    elif (claim.type == "numeric" or numbers_in(claim.text)) and numbers_in(
+        a.source_text
+    ) == numbers_in(b.source_text):
+        problem = "the two quotes give the same numbers"
+    if problem:
+        dropped = judgment.model_copy(update={"conflict": None})
+        return check("conflict", "fail", f"conflict not confirmed: {problem}"), dropped
 
-    Reads `dependencies = [...]` (PEP 621), arrays in [project.optional-dependencies]
-    and [dependency-groups], and `name = "..."` keys in Poetry's dependency
-    sections. Other quoted strings (project name, version, description) are skipped.
-    """
-    names: set[str] = set()
-    section, depth = "", 0
-    for line in text.splitlines():
-        bare = re.sub(r"\"[^\"]*\"|'[^']*'", '""', line)  # brackets inside strings don't count
-        if depth == 0:
-            header = re.match(r"\s*\[([^\]]+)\]\s*$", line)
-            if header:
-                section = header.group(1)
-                continue
-            dep_section = "dependencies" in section or section == "dependency-groups"
-            array = re.match(r"\s*([\w.-]+)\s*=\s*\[", line)
-            if array and (array.group(1) == "dependencies" or dep_section):
-                depth = bare.count("[") - bare.count("]")
-                names.update(_REQUIREMENT.findall(line[array.end() - 1 :]))
-                continue
-            key = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*=", line)
-            if key and "dependencies" in section:  # Poetry: fastapi = "^0.110"
-                names.add(key.group(1))
-        else:
-            names.update(_REQUIREMENT.findall(line))
-            depth += bare.count("[") - bare.count("]")
-    return {_norm_package(n) for n in names} - {"python"}
-
-
-def _matches(package: str, patterns: set[str]) -> bool:
-    return any(package.startswith(p[:-1]) if p.endswith("*") else package == p for p in patterns)
-
-
-@dataclass
-class _Dependencies:
-    files: dict[str, list[str]]  # ecosystem -> dependency files found
-    packages: dict[str, dict[str, tuple[str, Chunk]]]  # ecosystem -> package -> (file, chunk)
-
-
-def dependencies(chunks: Sequence[Chunk]) -> _Dependencies:
-    """Every package declared in the job's dependency-file chunks."""
-    deps = _Dependencies(files={}, packages={})
-    for chunk in chunks:
-        file = _dependency_file(chunk)
-        if file is None:
-            continue
-        eco = DEPENDENCY_FILES[file]
-        if file not in deps.files.setdefault(eco, []):
-            deps.files[eco].append(file)
-        for package in _packages_in(file, chunk.text):
-            deps.packages.setdefault(eco, {}).setdefault(package, (file, chunk))
-    return deps
+    conflict = Conflict(
+        quote_a=a.source_text,
+        chunk_a=raw.chunk_a,
+        url_a=chunks[raw.chunk_a or ""].url,
+        quote_b=b.source_text,
+        chunk_b=raw.chunk_b,
+        url_b=chunks[raw.chunk_b or ""].url,
+    )
+    mismatch = judgment.model_copy(
+        update={
+            "verdict": "mismatch",
+            "conflict": conflict,
+            "reasoning": f"Sources disagree: {conflict.url_a} vs {conflict.url_b}.",
+        }
+    )
+    return check("conflict", "changed", "two sources give different values"), mismatch
 
 
-def _line_with(chunk: Chunk, package: str) -> str:
-    """The dependency line that names the package, copied exactly from the chunk."""
-    for line in chunk.text.splitlines():
-        if re.search(
-            rf"(?<![\w-]){re.escape(package)}(?![\w-])", line.replace("_", "-"), re.IGNORECASE
-        ):
-            return line.strip().rstrip(",")
-    return package
-
-
-def readme_vs_code(claim: Claim, deps: _Dependencies) -> list[tuple[CheckResult, Chunk | None]]:
-    """One readme_vs_code result per technology the tech claim names.
-
-    Returns [] when the claim isn't tech, names no known technology, or the repo
-    has no dependency file of that technology's ecosystem. Each pass comes with the
-    dependency chunk that proves it.
-    """
-    if claim.type != "tech" or not deps.files:
-        return []
-    text = claim.text.lower()
-    results: list[tuple[CheckResult, Chunk | None]] = []
-    named: set[str] = set()
-
-    for pattern, label, by_eco in _TECH:
-        if not re.search(rf"(?<![\w-])(?:{pattern})(?![\w-])", text):
-            continue
-        ecos = [eco for eco in by_eco if eco in deps.files]
-        if not ecos:
-            continue  # no dependency file that could list it: can't judge
-        named.add(label)
-        found = [
-            (package, *deps.packages[eco][package])
-            for eco in ecos
-            for package in deps.packages.get(eco, {})
-            if _matches(package, by_eco[eco])
-        ]
-        if found:
-            package, file, chunk = found[0]
-            results.append(
-                (
-                    CheckResult(name="readme_vs_code", result="pass", package=package, file=file),
-                    chunk,
-                )
-            )
-        else:
-            searched = [f for eco in ecos for f in deps.files[eco]]
-            detail = f"{label} is not in {', '.join(searched)}"
-            check = CheckResult(
-                name="readme_vs_code",
-                result="fail",
-                detail=detail,
-                package=label,
-                searched=searched,
-            )
-            results.append((check, None))
-
-    # A declared package named directly in the claim ("uses rapidfuzz") also proves it.
-    for packages in deps.packages.values():
-        for package, (file, chunk) in packages.items():
-            if package not in named and re.search(
-                rf"(?<![\w-]){re.escape(package)}(?![\w-])", text
-            ):
-                check = CheckResult(
-                    name="readme_vs_code", result="pass", package=package, file=file
-                )
-                results.append((check, chunk))
-                named.add(package)
-    return results
+# --- Running them in order -----------------------------------------------------------
 
 
 def apply_code_checks(
-    claims: Sequence[Claim], judgments: Sequence[Judgment], chunks: Sequence[Chunk]
+    claims: Sequence[Claim],
+    judgments: Sequence[Judgment],
+    chunks: Sequence[Chunk],
+    evidence: Mapping[str, list[Chunk]] | None = None,
 ) -> list[Judgment]:
-    """Run the number and README vs code checks after the judge; they can override it.
-
-    - number fail: supported -> contradicted or not_enough_info (see number_check).
-    - readme_vs_code fail on a supported claim -> mismatch: the README says it,
-      the dependency files don't.
-    - readme_vs_code pass on a not_enough_info or unverifiable claim -> supported,
-      quoting the dependency line.
-    """
+    """Number -> dependency -> conflict checks after the judge (the quote check already
+    ran). Unverifiable claims are never changed."""
     by_id = {c.claim_id: c for c in claims}
     deps = dependencies(chunks)
+    evidence = evidence or {}
     out: list[Judgment] = []
     for judgment in judgments:
         claim = by_id.get(judgment.claim_id)
-        if claim is None:
+        if claim is None or judgment.verdict == "unverifiable":
             out.append(judgment)
             continue
-
-        numbers = number_check(claim, judgment)
-        if numbers:
-            check, judgment = numbers
-            judgment = judgment.model_copy(update={"checks": [*judgment.checks, check]})
-
-        code = readme_vs_code(claim, deps)
-        if code:
-            checks = [*judgment.checks, *(c for c, _ in code)]
-            update: dict = {"checks": checks}
-            failed = [c for c, _ in code if not c.passed]
-            if failed and judgment.verdict == "supported":
-                update["verdict"] = "mismatch"
-                update["reasoning"] = f"README vs code: {failed[0].detail}."
-            elif not failed and judgment.verdict in ("not_enough_info", "unverifiable"):
-                first, chunk = code[0]
-                assert chunk is not None and first.package is not None
-                update.update(
-                    verdict="supported",
-                    quote=_line_with(chunk, first.package),
-                    chunk_id=chunk.chunk_id,
-                    reasoning=f"README vs code: {first.package} is declared in {first.file}.",
-                )
-            judgment = judgment.model_copy(update=update)
+        for step in ("number", "dependency", "conflict"):
+            if judgment.verdict == "unverifiable":
+                break
+            if step == "number":
+                done = number_check(claim, judgment)
+            elif step == "dependency":
+                done = dependency_check(claim, judgment, deps)
+            else:
+                done = conflict_check(claim, judgment, evidence)
+            if done:
+                result, judgment = done
+                judgment = judgment.model_copy(update={"checks": [*judgment.checks, result]})
         out.append(judgment)
     return out
+
+
+def changed_count(judgments: Sequence[Judgment]) -> int:
+    """How many verdicts code checks changed (for the events)."""
+    return sum(any(c.status == "changed" for c in j.checks) for j in judgments)
