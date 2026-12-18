@@ -28,11 +28,14 @@ os.environ["AGENT_MODE"] = "mailbox"  # before importing shared.config
 from shared import config  # noqa: E402
 
 NAMES = ["scraper", "pitch", "verifier"]  # the 3 submitted agents; add "tts" to register it
+# Every agent the pipeline runs in mailbox mode needs its own seed, so the
+# check covers all of them, not only the ones being registered.
+ALL_AGENTS = ["scraper", "pitch", "verifier", "tts"]
 
 
 def missing(names: list[str]) -> list[str]:
     out = [] if os.getenv("AGENTVERSE_API_KEY") else ["AGENTVERSE_API_KEY"]
-    for n in names:
+    for n in dict.fromkeys([*names, *ALL_AGENTS]):
         try:
             config.seed_for(n)
         except RuntimeError:
@@ -65,7 +68,7 @@ def main() -> int:
         print("Fill these in .env first: " + ", ".join(gaps))
         return 1
     try:
-        config.check_unique_seeds(names)
+        config.check_unique_seeds(ALL_AGENTS)
     except RuntimeError as exc:
         print(exc)
         return 1
