@@ -57,6 +57,10 @@ class CheckResult(BaseModel):
     package: str | None = None  # the dependency that was looked for
     file: str | None = None  # the dependency file it was found in
     searched: list[str] | None = None  # the dependency files that were searched
+    # Set by the quote check, so rejected evidence can be shown with its score.
+    quote: str | None = None
+    chunk_id: str | None = None
+    score: float | None = None
 
     @property
     def passed(self) -> bool:
@@ -71,6 +75,22 @@ class Judgment(BaseModel):
     quote: str = ""  # copied exactly from the chunk; empty for not_enough_info
     chunk_id: str | None = None  # the chunk the quote comes from
     reasoning: str = ""
+    checks: list[CheckResult] = []
+
+
+class VerifiedClaim(BaseModel):
+    """A claim with its final verdict: one row of the job store's claims table."""
+
+    claim_id: str
+    sentence_id: str
+    version: int  # the script version the claim was verified in
+    text: str
+    type: ClaimType
+    verdict: Verdict
+    quote: str = ""
+    chunk_id: str | None = None
+    reasoning: str = ""
+    confidence: float  # 0-1, how sure the verifier is of the verdict
     checks: list[CheckResult] = []
 
 
