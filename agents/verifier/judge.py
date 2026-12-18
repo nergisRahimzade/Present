@@ -19,8 +19,8 @@ from collections.abc import Mapping
 
 from pydantic import BaseModel
 
-from checks import check_quote
-from models import CheckResult, Chunk, Claim, JudgeVerdict, Judgment, StructuredLLM
+from .checks import check_quote
+from .models import CheckResult, Chunk, Claim, JudgeVerdict, Judgment, StructuredLLM
 
 BATCH_SIZE = 5
 MAX_PARALLEL_CALLS = 4

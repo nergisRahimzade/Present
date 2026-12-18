@@ -1,11 +1,10 @@
 """Layer 4: quote check, and the judge retry around it."""
 
 import pytest
+from agents.verifier.checks import check_quote
+from agents.verifier.judge import evidence_from_all_chunks, judge_with_quote_check
+from agents.verifier.models import Judgment
 from fakes import CHUNKS, JUDGE_CLAIMS, FakeLLM, claim_ids_in, live_llm
-
-from checks import check_quote
-from judge import evidence_from_all_chunks, judge_with_quote_check
-from models import Judgment
 
 EVIDENCE = evidence_from_all_chunks(JUDGE_CLAIMS, CHUNKS)
 

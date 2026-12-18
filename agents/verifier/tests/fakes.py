@@ -6,9 +6,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from agents.verifier.models import Chunk, Claim, Sentence
 from pydantic import BaseModel
-
-from models import Chunk, Claim, Sentence
 
 
 class FakeLLM:

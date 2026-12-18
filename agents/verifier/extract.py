@@ -14,7 +14,7 @@ import re
 
 from pydantic import BaseModel
 
-from models import Claim, ClaimType, Sentence, StructuredLLM
+from .models import Claim, ClaimType, Sentence, StructuredLLM
 
 SYSTEM = """You split pitch-script sentences into atomic, checkable claims.
 

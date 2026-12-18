@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from rapidfuzz import fuzz
 
-from models import Chunk, Judgment
+from .models import Chunk, Judgment
 
 QUOTE_MATCH_THRESHOLD = 90
 

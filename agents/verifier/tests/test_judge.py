@@ -3,10 +3,9 @@
 import json
 
 import pytest
+from agents.verifier.judge import BATCH_SIZE, evidence_from_all_chunks, judge_claims
+from agents.verifier.models import Chunk, Claim
 from fakes import CHUNKS, JUDGE_CLAIMS, FakeLLM, claim_ids_in, live_llm
-
-from judge import BATCH_SIZE, evidence_from_all_chunks, judge_claims
-from models import Chunk, Claim
 
 EVIDENCE = evidence_from_all_chunks(JUDGE_CLAIMS, CHUNKS)
 

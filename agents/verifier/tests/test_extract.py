@@ -3,10 +3,9 @@
 import typing
 
 import pytest
+from agents.verifier.extract import extract_claims
+from agents.verifier.models import ClaimType, Sentence
 from fakes import SCRIPT, FakeLLM, live_llm
-
-from extract import extract_claims
-from models import ClaimType, Sentence
 
 # What a good LLM reply looks like for SCRIPT: s3 is split in two.
 GOOD_REPLY = {
