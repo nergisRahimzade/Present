@@ -91,9 +91,11 @@ def fail_stale_jobs(now: float | None = None) -> list[str]:
         agent = STAGE_OWNER.get(job["status"], "pipeline")
         msg = (f"no progress for {int(now - job['updated_at'])} s while '{job['status']}'; "
                f"is the {agent} agent running?")
-        db.add_event(job["job_id"], agent, msg, level="error")
-        db.set_status(job["job_id"], "failed", error=f"{agent}: {msg}")
-        failed.append(job["job_id"])
+        # atomic: only if the job is still in that stage and untouched since we looked
+        if db.fail_if_unchanged(job["job_id"], job["status"], job["updated_at"],
+                                f"{agent}: {msg}"):
+            db.add_event(job["job_id"], agent, msg, level="error")
+            failed.append(job["job_id"])
     return failed
 
 
@@ -222,8 +224,8 @@ def get_job(job_id: str, request: Request):
 @app.post("/jobs/{job_id}/status")
 def set_status(job_id: str, body: StatusIn):
     _require(job_id)
-    db.set_status(job_id, body.status, body.error)
-    return {"ok": True}
+    changed = db.set_status(job_id, body.status, body.error)
+    return {"ok": True, "changed": changed}
 
 
 @app.post("/jobs/{job_id}/angle")

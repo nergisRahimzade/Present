@@ -93,3 +93,49 @@ def test_watchdog_fails_a_stuck_stage(tmp_path, monkeypatch):
     job = store.db.job("j1")
     assert job["status"] == "failed" and job["error"].startswith("pitch:")
     assert store.db.job("j2")["status"] == "done"
+
+
+def _fresh_store(tmp_path, monkeypatch):
+    monkeypatch.setenv("JOBSTORE_DB", str(tmp_path / "t.db"))
+    monkeypatch.setenv("AUDIO_DIR", str(tmp_path / "audio"))
+    monkeypatch.setenv("STAGE_TIMEOUT_SEC", "60")
+    import store.db
+    import store.main
+    importlib.reload(store.db)
+    importlib.reload(store.main)
+    return store.db, store.main
+
+
+def test_failed_job_stays_failed_when_a_late_agent_finishes(tmp_path, monkeypatch):
+    db, main = _fresh_store(tmp_path, monkeypatch)
+    db.create_job("j", ["https://x"], 60, "judges")
+    db.set_status("j", "verifying")
+    assert main.fail_stale_jobs(now=time.time() + 120) == ["j"]
+    db.set_status("j", "tts")   # the verifier was only slow, not down
+    db.set_status("j", "done")  # and TTS finishes later
+    job = db.job("j")
+    assert job["status"] == "failed" and job["error"].startswith("verifier:")
+
+
+def test_done_job_is_never_failed_afterwards(tmp_path, monkeypatch):
+    db, main = _fresh_store(tmp_path, monkeypatch)
+    db.create_job("j", ["https://x"], 60, "judges")
+    db.set_status("j", "done")
+    db.set_status("j", "failed", error="pitch: too late")
+    assert db.job("j")["status"] == "done" and db.job("j")["error"] is None
+
+
+def test_watchdog_does_not_fail_a_job_that_completes_during_the_check(tmp_path, monkeypatch):
+    db, main = _fresh_store(tmp_path, monkeypatch)
+    db.create_job("j", ["https://x"], 60, "judges")
+    db.set_status("j", "tts")
+    real_stale = db.stale_jobs
+
+    def stale_then_complete(older_than):
+        rows = real_stale(older_than)   # the watchdog sees the job as stale...
+        db.set_status("j", "done")      # ...and TTS finishes right then
+        return rows
+
+    monkeypatch.setattr(main.db, "stale_jobs", stale_then_complete)
+    assert main.fail_stale_jobs(now=time.time() + 120) == []
+    assert db.job("j")["status"] == "done"

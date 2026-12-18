@@ -85,12 +85,30 @@ def job(job_id: str) -> dict | None:
     return out
 
 
-def set_status(job_id: str, status: str, error: str | None = None) -> None:
+TERMINAL = ("done", "failed")
+
+
+def set_status(job_id: str, status: str, error: str | None = None) -> bool:
+    """Change a running job's status. done and failed are final: returns False then."""
     with connect() as c:
-        c.execute(
-            "UPDATE jobs SET status=?, error=COALESCE(?, error), updated_at=? WHERE job_id=?",
-            (status, error, time.time(), job_id),
+        cur = c.execute(
+            "UPDATE jobs SET status=?, error=COALESCE(?, error), updated_at=? "
+            "WHERE job_id=? AND status NOT IN (?, ?)",
+            (status, error, time.time(), job_id, *TERMINAL),
         )
+        return cur.rowcount == 1
+
+
+def fail_if_unchanged(job_id: str, status: str, updated_at: float, error: str) -> bool:
+    """Compare-and-set: fail the job only if it is still in `status` and nothing has
+    touched it since `updated_at`. Returns whether it was failed."""
+    with connect() as c:
+        cur = c.execute(
+            "UPDATE jobs SET status='failed', error=?, updated_at=? "
+            "WHERE job_id=? AND status=? AND updated_at=? AND status NOT IN (?, ?)",
+            (error, time.time(), job_id, status, updated_at, *TERMINAL),
+        )
+        return cur.rowcount == 1
 
 
 def set_angle(job_id: str, angle: str) -> None:
