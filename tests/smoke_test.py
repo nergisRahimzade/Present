@@ -10,6 +10,7 @@ dead address, then checks:
   3. when the bought TTS agent sends no audio, the `say` fallback is used
 
 Run from the repo root:  .venv/bin/python tests/smoke_test.py
+(Windows: .venv\Scripts\python.exe tests/smoke_test.py)
 With the real ASI:One LLM from .env:  .venv/bin/python tests/smoke_test.py --llm
 With Coby's HackAgent as the Pitch step (agents/pitch/agent.py, needs `uv sync`
 in agents/pitch first):  .venv/bin/python tests/smoke_test.py --hackkit-pitch
@@ -36,6 +37,10 @@ PY = sys.executable
 BASE = 18000  # spare ports so a running dev stack is not disturbed
 USE_LLM = "--llm" in sys.argv
 HACKKIT_PITCH = "--hackkit-pitch" in sys.argv
+# Agent replies contain symbols like ✓. Windows consoles and pipes default to cp1252,
+# which can't encode them, so every Python process here writes UTF-8 instead.
+UTF8 = {"PYTHONIOENCODING": "utf-8"}
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 
 def serve_fixtures() -> int:
@@ -68,6 +73,7 @@ def start_stack(tmp: Path, fixture_port: int) -> tuple[list[subprocess.Popen], s
     tts_addr, persona_addr = _addr(FAKE_TTS_SEED), _addr(DEAD_PERSONA_SEED)
     env = {
         **os.environ,
+        **UTF8,
         "AGENT_MODE": "local",
         # throwaway seeds, so the test never runs under the team's real identities
         "PRESENT_IGNORE_AGENT_ENV": "1",
@@ -125,7 +131,7 @@ def chat(env: dict, target_name: str, text: str, timeout: float = 120) -> str:
     penv = {**env, "PROBE_PORT": str(BASE + 12), "PROBE_SEED": PROBE_SEED,
             "PROBE_TARGET": address_for(target_name), "PROBE_TEXT": text}
     out = subprocess.run([PY, "tests/chat_probe.py"], cwd=ROOT, env=penv, capture_output=True,
-                         text=True, timeout=timeout)
+                         encoding="utf-8", errors="replace", timeout=timeout)
     return out.stdout.split("REPLY:", 1)[-1].strip() if "REPLY:" in out.stdout else ""
 
 
@@ -171,8 +177,9 @@ def main() -> int:
         }
         print(f"   score before {job['score_before']}, after {job['score_after']}")
         for sent in (job["script"] or {}).get("sentences", []):
+            # a sentence may have several atomic claims; show the first one's verdict
             verdict = next((c["verdict"] for c in job["claims"]
-                            if c["claim_id"] == sent["claim_id"]), "?")
+                            if c["sentence_id"] == sent["sentence_id"]), "?")
             print(f"   [{verdict}] {sent['text']}")
 
         # 2. failure path

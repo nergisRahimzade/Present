@@ -10,6 +10,10 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# Replies contain symbols like ✓. On Windows a piped stdout is cp1252, so print()
+# would raise, os._exit() below would never run, and the probe would hang until the
+# smoke test's timeout. Always write UTF-8.
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from uagents import Agent, Context, Protocol  # noqa: E402
 from uagents_core.contrib.protocols.chat import (  # noqa: E402
@@ -40,8 +44,10 @@ async def start(ctx: Context):
 
 @proto.on_message(ChatMessage)
 async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
-    print("REPLY:", msg.text(), flush=True)
-    os._exit(0)
+    try:
+        print("REPLY:", msg.text(), flush=True)
+    finally:
+        os._exit(0)  # exit even if printing fails, so the caller never waits for a timeout
 
 
 @proto.on_message(ChatAcknowledgement)
