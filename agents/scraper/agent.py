@@ -1,102 +1,46 @@
-"""Scraper: a Fetch.ai agent built with fetch-hackkit.
-
-Run it:  uv run python agent.py
-Then chat with it on ASI:One (https://asi1.ai):  @coby-scraper hi
-
-Start here: change the description, replace get_weather with your own tools,
-and add cards for the steps of your workflow. AGENTS.md has every pattern.
-"""
+"""Scraper: fetches project links, chunks them, builds a sourced brief."""
 
 from __future__ import annotations
 
-import os
-
-import httpx
-from fetch_hackkit import ASI1, ASI1Error, HackAgent, cards, history, remember
+from fetch_hackkit import ASI1Error, HackAgent, cards
+from brief import fetch_github_repo, fetch_webpage, chunk_text, build_brief
+import re
 
 agent = HackAgent(
-    name="Scraper",
-        handle="coby-scraper",
-    # One sentence ASI:One users would search for. ASI:One routes by this + README.md.
-    description="TODO: describe what your agent does in one sentence.",
+    name="Winterhack Scraper",
+    handle="winterhack-scraper",
+    description="Winterhack team agent. Pastes in 2-3 project links (repo, demo, docs) and returns a structured, sourced brief.",
     readme_path="README.md",
 )
 
-SYSTEM = (
-    "You are Scraper, an agent on Fetch.ai. Be concise. "
-    "Use your tools for facts instead of guessing."
-)
+URL_RE = re.compile(r"https?://\S+")
 
-GREETINGS = {"hi", "hello", "hey", "menu", "start", "help"}
-
-
-async def get_weather(city: str) -> str:
-    """Current weather for a city.
-
-    Args:
-        city: City name, e.g. Berkeley.
-    """
-    async with httpx.AsyncClient(timeout=15) as client:
-        resp = await client.get(f"https://wttr.in/{city}", params={"format": "3"})
-        resp.raise_for_status()
-        return resp.text.strip()
-
-
-def menu() -> cards.Card:
-    return cards.carousel(
-        "Scraper",
-        [
-            cards.item(
-                "ask",
-                "Ask a question",
-                action="ask_help",
-                subtitle="ASI:One answers, calling tools when needed",
-            ),
-            cards.item(
-                "about", "What can you do?", action="about", subtitle="A quick tour of this agent"
-            ),
-        ],
-        narration="Hi! I'm **Scraper**. Pick an option or just ask me something.",
-    )
-
-
+# --- Chat entry point (ASI:One users) ---
 @agent.on_text
 async def on_text(ctx, msg):
-    """Greetings open the menu; everything else goes to ASI:One with tools."""
-    if msg.text.strip().lower() in GREETINGS:
-        return menu()
+    urls = URL_RE.findall(msg.text)
+    if not urls:
+        return "Paste 2-3 project links (GitHub repo, live demo, optional docs) and I'll build a sourced brief."
     try:
-        llm = ASI1()
+        brief, chunks, failed = await build_brief(urls)
     except ASI1Error:
-        return "Add ASI_ONE_API_KEY to .env so I can answer questions."
-    past = history(ctx, msg.session)
-    reply = await llm.run_tools(
-        [*past, {"role": "user", "content": msg.text}],
-        tools=[get_weather],
-        system=SYSTEM,
-    )
-    remember(ctx, msg.session, "user", msg.text)
-    remember(ctx, msg.session, "assistant", reply)
-    return reply
-
-
-@agent.on_action("ask_help")
-async def ask_help(ctx, msg, sel):
-    return "Ask me anything. Try: *What's the weather in Berkeley?*"
-
-
-@agent.on_action("about")
-async def about(ctx, msg, sel):
+        return "Add ASI_ONE_API_KEY to .env so I can build the brief."
+    if brief is None:
+        return f"Couldn't read any of those links: {', '.join(failed)}"
+    warn = f"\n(couldn't read: {', '.join(failed)})" if failed else ""
     return cards.info(
-        "About Scraper",
-        rows={
-            "Talks via": "Agent Chat Protocol (ASI:One)",
-            "Brain": "ASI:One LLM with tool calling",
-            "Tools": "get_weather (replace with yours)",
-        },
-        narration="Here's what I'm built from.",
+        "Brief ready",
+        rows={"Problem": brief.problem.value, "Solution": brief.solution.value},
+        narration=f"Built a brief from {len(urls) - len(failed)}/{len(urls)} links.{warn}",
     )
 
+# --- Pipeline entry point (job store → scraper → Pitch) ---
+# TODO: once messages.py exists, add:
+# @agent.on_rest_post("/jobs", JobRequest, BriefReady)
+# async def on_job_request(ctx, req: JobRequest) -> BriefReady:
+#     brief, chunks, failed = await build_brief(req.urls)
+#     # write brief + chunks to job store by req.job_id, POST events for failures
+#     return BriefReady(job_id=req.job_id)
 
 if __name__ == "__main__":
     agent.run()
