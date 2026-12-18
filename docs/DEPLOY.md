@@ -44,7 +44,7 @@ The job store already allows cross-origin requests, so no proxy is needed.
 
 ## 3. Agentverse / ASI:One
 
-The three submitted agents (`@coby-scraper`, `@coby-pitch`, `@coby-verifier`) are registered
+The three submitted agents (`@winterhack-scraper`, `@coby-pitch`, `@coby-verifier`, as set in `agents/*/agent.py` on main) are registered
 under Coby's Agentverse account as **mailbox** agents. Two ways to serve them:
 
 **A. Mailbox from the backend container (recommended).** Set on the backend service:
@@ -52,14 +52,14 @@ under Coby's Agentverse account as **mailbox** agents. Two ways to serve them:
 `TTS_SEED` (any new secret phrase), Coby's `AGENTVERSE_API_KEY`, and the handles explicitly:
 
 ```
-SCRAPER_HANDLE=coby-scraper
+SCRAPER_HANDLE=winterhack-scraper
 PITCH_HANDLE=coby-pitch
 VERIFIER_HANDLE=coby-verifier
 ```
 
 Without them, seeds from the root env default to `@present-*` handles, and the agents would
 re-publish their profiles under new names. `python scripts/register_agents.py --check` prints
-the handle and address each agent will use; check them against the `@coby-*` addresses first.
+the handle and address each agent will use; check them against the submitted agents' handles and addresses first.
 The agents then keep their addresses, are reachable on ASI:One, and still talk to the job store
 and each other over localhost. Only one machine may run a given seed at a time, so stop the
 same agents on laptops.

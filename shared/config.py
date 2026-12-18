@@ -106,7 +106,7 @@ def address_for(name: str) -> str:
 
 # Handles of Coby's template agents; used when we run under his seed, so the
 # Agentverse profile keeps the @handle the team already knows.
-TEMPLATE_HANDLES = {"scraper": "coby-scraper", "pitch": "coby-pitch", "verifier": "coby-verifier"}
+TEMPLATE_HANDLES = {"scraper": "winterhack-scraper", "pitch": "coby-pitch", "verifier": "coby-verifier"}
 
 
 def handle_for(name: str) -> str:
@@ -167,7 +167,7 @@ def make_agent(name: str):
         if not os.getenv(f"{name.upper()}_HANDLE") and not _agent_env(name).get(
                 "AGENT_SEED_PHRASE"):
             print(f"[{name}] warning: {name.upper()}_HANDLE not set, publishing as "
-                  f"@{handle_for(name)}. Set it to keep an existing handle (e.g. coby-{name}).",
+                  f"@{handle_for(name)}. Set it to keep an existing handle (see the handle in agents/{name}/agent.py).",
                   flush=True)
         agent = Agent(
             name=title, seed=seed_for(name), port=port, mailbox=True,
