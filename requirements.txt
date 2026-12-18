@@ -9,3 +9,4 @@ rapidfuzz
 python-dotenv
 fetch-hackkit>=0.2.0
 pytest
+model2vec  # local embeddings for the verifier's retrieval

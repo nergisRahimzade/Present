@@ -86,6 +86,20 @@ def _first_sentence(text: str) -> str:
     return (parts[0] if parts else text)[:240]
 
 
+def _why_failed(claims: list[dict]) -> dict:
+    """One claim-like dict for a sentence the verifier may have split into several claims:
+    the failed claims' verdicts and reasons, and the first chunk any of them quoted."""
+    if len(claims) == 1:
+        return claims[0]
+    failed = [c for c in claims if c.get("verdict") != "supported"] or claims
+    return {
+        "verdict": ", ".join(sorted({c.get("verdict") or "?" for c in failed})),
+        "reasoning": "; ".join(f"{c['text']}: {c.get('reasoning') or c.get('verdict')}"
+                               for c in failed),
+        "chunk_id": next((c["chunk_id"] for c in failed if c.get("chunk_id")), None),
+    }
+
+
 async def rewrite(sentence: str, claim: dict, chunks_by_id: dict) -> str:
     evidence = chunks_by_id.get(claim.get("chunk_id") or "", {}).get("text", "")
     if llm.available():
@@ -124,12 +138,15 @@ async def write_fix(job_id: str, failed: list[str]) -> None:
     await jobstore.status(job_id, "fixing")
     scripts = await jobstore.get(job_id, "scripts")
     current = scripts[-1]
-    claims = {c["claim_id"]: c for c in await jobstore.get(job_id, "claims")}
+    by_sentence: dict[str, list[dict]] = {}
+    for c in await jobstore.get(job_id, "claims"):
+        by_sentence.setdefault(c.get("sentence_id") or c["claim_id"], []).append(c)
     chunks_by_id = {c["chunk_id"]: c for c in await jobstore.get(job_id, "chunks")}
     new_sentences, rewritten = [], []
     for s in current["sentences"]:
         if s["claim_id"] in failed:
-            text = await rewrite(s["text"], claims.get(s["claim_id"], {}), chunks_by_id)
+            claim = _why_failed(by_sentence.get(s["claim_id"], []))
+            text = await rewrite(s["text"], claim, chunks_by_id)
             rewritten.append(s["claim_id"])
             if text:
                 new_sentences.append({"claim_id": s["claim_id"], "text": text})

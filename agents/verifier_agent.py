@@ -1,11 +1,13 @@
-"""Verifier pipeline agent (integration skeleton).
+"""Verifier pipeline agent.
 
-DraftReady v1 -> verify every sentence -> FixRequest (failed ids) or Verified
+DraftReady v1 -> verify every sentence -> FixRequest (failed sentence ids) or Verified
 DraftReady v2 -> verify only rewritten sentences -> Verified (no second fix)
 
-`verify_claims` is a placeholder: word-overlap retrieval plus an optional
-ASI:One judge with a quote check. Swap in the real layers from
-agents/verifier/{extract,retrieve,judge,checks,score}.py as they land.
+With an ASI:One key, the five layers in agents/verifier/ do the work: each
+sentence is split into atomic claims, and every claim row in the job store
+carries its sentence_id, type, confidence and checks. Without a key, the
+rule-based placeholder below runs instead (one claim per sentence), so the
+keyless smoke test still passes.
 
 Run from the repo root:  python -m agents.verifier_agent
 Coby's ASI:One chat agent lives separately in agents/verifier/agent.py.
@@ -13,11 +15,22 @@ Coby's ASI:One chat agent lives separately in agents/verifier/agent.py.
 
 from __future__ import annotations
 
+import asyncio
 import re
 
 from rapidfuzz import fuzz
 from uagents import Context
 
+from agents.verifier.models import Chunk, Sentence, VerifiedClaim
+from agents.verifier.retrieve import default_embedder
+from agents.verifier.score import (
+    failed_sentence_ids,
+    groundedness,
+    merge_versions,
+    rejected_quotes,
+    sentences_to_verify,
+)
+from agents.verifier.verify import verify_sentences
 from shared import jobstore, llm
 from shared.bought import BoughtChat
 from shared.chat_entry import verify_reply
@@ -98,7 +111,78 @@ async def verify_one(claim_id: str, text: str, version: int, chunks: list[dict])
     return {**result, "verdict": verdict, "quote": quote, "reasoning": why}
 
 
+_asi1 = None
+
+
+def _llm():
+    """One ASI:One client per process (fetch_hackkit's, for validated JSON output)."""
+    global _asi1
+    if _asi1 is None:
+        from fetch_hackkit import ASI1
+
+        _asi1 = ASI1()
+    return _asi1
+
+
+def _as_verified(row: dict) -> VerifiedClaim:
+    return VerifiedClaim.model_validate(
+        {**row, "quote": row.get("quote") or "", "reasoning": row.get("reasoning") or ""}
+    )
+
+
+def _latest_per_sentence(rows: list[dict], before: int) -> list[VerifiedClaim]:
+    """Claims of earlier versions, keeping only each sentence's newest version."""
+    rows = [r for r in rows if r["version"] < before and r.get("sentence_id")]
+    newest: dict[str, int] = {}
+    for r in rows:
+        newest[r["sentence_id"]] = max(newest.get(r["sentence_id"], 0), r["version"])
+    return [_as_verified(r) for r in rows if r["version"] == newest[r["sentence_id"]]]
+
+
+async def verify_layers(job_id: str, version: int) -> tuple[list[str], float]:
+    """The real verifier: five layers, incremental on version 2, results in the store."""
+    await jobstore.status(job_id, "verifying")
+    script = next(s for s in await jobstore.get(job_id, "scripts") if s["version"] == version)
+    # In this pipeline each sentence's id is called claim_id (one per sentence).
+    sentence_ids = [s["claim_id"] for s in script["sentences"]]
+    todo = set(sentences_to_verify(sentence_ids, version, script.get("rewritten", [])))
+    sentences = [
+        Sentence(sentence_id=s["claim_id"], text=s["text"])
+        for s in script["sentences"]
+        if s["claim_id"] in todo
+    ]
+    chunks = [Chunk.model_validate(c) for c in await jobstore.get(job_id, "chunks")]
+    previous = _latest_per_sentence(await jobstore.get(job_id, "claims"), before=version)
+    await jobstore.event(job_id, NAME, f"Version {version}: checking {len(sentences)} sentence(s)")
+
+    embedder = await asyncio.to_thread(default_embedder)  # loads once; blocking
+    fresh = await verify_sentences(sentences, chunks, _llm(), embedder, version)
+    await jobstore.put(job_id, "claims", [c.model_dump() for c in fresh])
+
+    current = merge_versions(previous, fresh, sentence_ids)
+    score, failed, rejected = groundedness(current), failed_sentence_ids(current), rejected_quotes(fresh)
+    await jobstore.put(
+        job_id,
+        "reports",
+        {"version": version, "score": score, "failed": failed, "rejected_quotes": rejected},
+    )
+    await jobstore.event(
+        job_id,
+        NAME,
+        f"Version {version}: {len(fresh)} claims, groundedness {score:.0%}, "
+        f"{len(failed)} sentence(s) to fix, {len(rejected)} quote(s) rejected",
+    )
+    return failed, score
+
+
 async def verify(job_id: str, version: int) -> tuple[list[str], float]:
+    if llm.available():
+        return await verify_layers(job_id, version)
+    return await verify_rule_based(job_id, version)
+
+
+async def verify_rule_based(job_id: str, version: int) -> tuple[list[str], float]:
+    """Keyless placeholder: one claim per sentence, word-overlap verdicts."""
     await jobstore.status(job_id, "verifying")
     scripts = await jobstore.get(job_id, "scripts")
     script = next(s for s in scripts if s["version"] == version)
