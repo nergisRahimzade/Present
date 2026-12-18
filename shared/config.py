@@ -128,7 +128,8 @@ def local_peers() -> dict[str, str]:
 
 
 def scraper_rest_url() -> str:
-    return f"http://127.0.0.1:{PORTS['scraper']}/job"
+    """Where the job store sends JobRequest. SCRAPER_URL overrides it."""
+    return os.getenv("SCRAPER_URL", f"http://127.0.0.1:{PORTS['scraper']}/job")
 
 
 def _local_resolver():

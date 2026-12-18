@@ -3,7 +3,9 @@
 import { MOCK_JOB_ID, mockEvents, mockJob } from './mock'
 
 const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false'
-const BASE = '/api' // proxied to the job store in vite.config.js
+// Dev: '/api' is proxied to the job store (vite.config.js).
+// Production build: set VITE_API_URL to the deployed job store, e.g. https://present-api.onrender.com
+const BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '')
 
 async function request(path, options) {
   const res = await fetch(BASE + path, {
