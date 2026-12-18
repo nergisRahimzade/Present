@@ -30,3 +30,6 @@ Thumbs.db
 
 # Docs exported as PDF
 *.pdf
+
+# Dev script logs
+logs/
