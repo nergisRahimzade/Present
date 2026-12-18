@@ -179,10 +179,19 @@ def main() -> int:
             r = httpx.post(f"{url}/jobs", json={
                 "urls": [f"http://127.0.0.1:{port}/demo_project.html"]})
             job3 = wait_for(url, r.json()["job_id"])
-            checks["TTS fallback to `say` served"] = (
-                job3["status"] == "done" and job3["outputs"].get("audio_source") == "say"
-                and httpx.get(job3["audio_url"]).status_code == 200
-                and (job3["audio_duration_sec"] or 0) > 1)
+            # On a Mac whose `say` works we get a WAV; where `say` gives no usable
+            # audio, the job must still finish with audio_error (browser voice).
+            if job3["outputs"].get("audio_source") == "say":
+                print("   TTS fallback: macOS say")
+                checks["TTS fallback served (say)"] = (
+                    job3["status"] == "done"
+                    and httpx.get(job3["audio_url"]).status_code == 200
+                    and (job3["audio_duration_sec"] or 0) > 1)
+            else:
+                print(f"   TTS fallback: browser voice ({job3.get('audio_error')})")
+                checks["TTS fallback served (browser voice)"] = (
+                    job3["status"] == "done" and not job3["audio_url"]
+                    and bool(job3.get("audio_error")))
             checks["website fields present"] = all(k in job3 for k in (
                 "agents", "warnings", "sources", "score_v1", "score_v2", "credits",
                 "rejected_evidence")) and all(a["status"] == "done" for a in job3["agents"])

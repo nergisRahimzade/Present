@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import re
 import shutil
+import struct
 import wave
 
 import httpx
@@ -46,37 +47,76 @@ async def say_to_file(text: str, path) -> None:
 MIN_AUDIO_SEC = 0.5
 
 
-def wav_seconds(path) -> float:
-    with wave.open(str(path)) as w:
-        rate = w.getframerate()
-        return w.getnframes() / rate if rate else 0.0
-
-
 def check_wav(path) -> float:
-    """Duration of a usable WAV; raises if the file is missing, broken or (near) silent-empty."""
+    """Seconds of real audio in a WAV. Raises if the file is missing or broken, if the
+    sample data is shorter than the header claims or under MIN_AUDIO_SEC, or if
+    every sample is zero."""
     try:
-        secs = wav_seconds(path)
-    except (FileNotFoundError, wave.Error, EOFError) as exc:
+        with wave.open(str(path)) as w:
+            rate, width, channels = w.getframerate(), w.getsampwidth(), w.getnchannels()
+            claimed = w.getnframes()
+            data = w.readframes(claimed)
+    except (FileNotFoundError, wave.Error, EOFError, struct.error) as exc:
         raise RuntimeError(f"audio file is unreadable ({exc})") from exc
+    frame_bytes = width * channels
+    if not rate or not frame_bytes:
+        raise RuntimeError("audio file is unreadable (no sample rate or width)")
+    frames = len(data) // frame_bytes
+    if frames < claimed:
+        raise RuntimeError(f"audio file is truncated ({frames} of {claimed} frames)")
+    secs = frames / rate
     if secs < MIN_AUDIO_SEC:
         raise RuntimeError(f"audio file is only {secs:.1f} s long")
+    if not any(data):
+        raise RuntimeError("audio file is silent (all samples are zero)")
     return round(secs, 1)
 
 
+# First bytes of the audio formats a TTS agent may send.
+_AUDIO_MAGIC = (b"RIFF", b"ID3", b"OggS", b"fLaC", b"\x1aE\xdf\xa3")
+
+
+def looks_like_audio(head: bytes, content_type: str) -> bool:
+    """Decide from the first bytes, not the Content-Type alone (servers mislabel)."""
+    ctype = content_type.split(";")[0].strip().lower()
+    if ctype.startswith(("text/", "application/json", "application/xml")):
+        return False
+    if head.startswith(_AUDIO_MAGIC) or head[4:8] == b"ftyp":  # wav/mp3/ogg/flac/webm/m4a
+        return True
+    return len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0  # MPEG frame sync
+
+
 async def link_ok(url: str) -> bool:
-    """A bought agent's audio link must answer with a non-empty body."""
+    """A bought agent's audio link must answer 2xx with bytes that are really audio."""
     try:
         async with httpx.AsyncClient(timeout=10, follow_redirects=True) as client:
             async with client.stream("GET", url) as resp:
                 if resp.status_code >= 400:
                     return False
-                if resp.headers.get("content-length") == "0":
-                    return False
+                head = b""
                 async for chunk in resp.aiter_bytes():
-                    return bool(chunk)
-                return False
+                    head += chunk
+                    if len(head) >= 16:
+                        break
+                return looks_like_audio(head, resp.headers.get("content-type", ""))
     except httpx.HTTPError:
         return False
+
+
+async def fallback_audio(job_id: str, text: str) -> dict:
+    """Make audio with the local voice. Returns the outputs to store: audio_url,
+    audio_source and audio_duration_sec, or only audio_error (the website then
+    reads the script with the browser's voice)."""
+    AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+    path = AUDIO_DIR / f"{job_id}.wav"
+    try:
+        await say_to_file(text, path)
+        secs = check_wav(path)  # publish only audio that actually plays
+    except Exception as exc:
+        path.unlink(missing_ok=True)
+        return {"audio_error": str(exc)}
+    return {"audio_url": f"/audio/{path.name}", "audio_source": "say",
+            "audio_duration_sec": secs}
 
 
 @agent.on_message(model=Verified)
@@ -102,20 +142,14 @@ async def on_verified(ctx: Context, sender: str, msg: Verified):
                 why = "a link that doesn't play" if links else "no audio link"
                 await jobstore.event(job_id, NAME, f"Bought TTS agent sent {why}; using `say`",
                                      level="warning")
-            try:
-                AUDIO_DIR.mkdir(parents=True, exist_ok=True)
-                path = AUDIO_DIR / f"{job_id}.wav"
-                await say_to_file(text, path)
-                secs = check_wav(path)  # publish only audio that actually plays
-                await jobstore.put(job_id, "outputs",
-                                   {"kind": "audio_url", "value": f"/audio/{path.name}"})
-                await jobstore.put(job_id, "outputs", {"kind": "audio_source", "value": "say"})
-                await jobstore.put(job_id, "outputs",
-                                   {"kind": "audio_duration_sec", "value": secs})
+            out = await fallback_audio(job_id, text)
+            for kind, value in out.items():
+                await jobstore.put(job_id, "outputs", {"kind": kind, "value": value})
+            if "audio_error" in out:
+                await jobstore.event(job_id, NAME, f"No audio: {out['audio_error']}",
+                                     level="warning")
+            else:
                 await jobstore.event(job_id, NAME, "Audio ready (fallback voice)")
-            except Exception as exc:  # audio is optional: keep the verified script
-                await jobstore.event(job_id, NAME, f"No audio: {exc}", level="warning")
-                await jobstore.put(job_id, "outputs", {"kind": "audio_error", "value": str(exc)})
         await jobstore.status(job_id, "done")
     except Exception as exc:
         ctx.logger.exception("tts failed")
