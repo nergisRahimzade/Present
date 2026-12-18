@@ -128,27 +128,52 @@ def _warnings(job_id: str) -> list[dict]:
     return out
 
 
+def _sid(item: dict) -> str:
+    return item.get("sentence_id") or item["claim_id"]
+
+
+def _current_claims(rows: list[dict], script: dict | None) -> list[dict]:
+    """Claims that describe the sentences as they read in the latest script.
+
+    Per sentence, only the newest verified version counts, and a sentence that
+    was rewritten in this script version shows only claims from this version
+    (never the old text's verdicts).
+    """
+    if not script:
+        return []
+    version = script["version"]
+    live = {_sid(s) for s in script["sentences"]}
+    rewritten = set(script.get("rewritten") or [])
+    by_sentence: dict[str, list[dict]] = {}
+    for c in rows:
+        sid = _sid(c)
+        if sid not in live or (sid in rewritten and c["version"] != version):
+            continue
+        by_sentence.setdefault(sid, []).append(c)
+    out = []
+    for sid, items in by_sentence.items():
+        newest = max(c["version"] for c in items)
+        out += [{**c, "sentence_id": sid} for c in items if c["version"] == newest]
+    return sorted(out, key=lambda c: (c["sentence_id"], c["claim_id"]))
+
+
 @app.get("/jobs/{job_id}")
 def get_job(job_id: str, request: Request):
     """Everything the results page needs, in one response.
 
-    One sentence = one claim in this pipeline, so sentence_id == claim_id.
+    A sentence can have several atomic claims (claim.sentence_id). Older writers
+    that send one claim per sentence without sentence_id still work: the
+    claim_id is used as the sentence_id.
     """
     job = _require(job_id)
     scripts = db.scripts(job_id)
-    latest = {}
-    for c in db.claims(job_id):  # keep the newest version of each claim
-        latest[c["claim_id"]] = c
     reports = db.reports(job_id)
     outputs = db.outputs(job_id)
     script = scripts[-1] if scripts else None
+    claims = _current_claims(db.claims(job_id), script)
     if script:
-        script = {**script, "sentences": [{**s, "sentence_id": s["claim_id"]}
+        script = {**script, "sentences": [{**s, "sentence_id": _sid(s)}
                                           for s in script["sentences"]]}
-        live = {s["claim_id"] for s in script["sentences"]}
-        latest = {k: v for k, v in latest.items() if k in live}
-    claims = [{**c, "sentence_id": c["claim_id"], "type": c.get("type"),
-               "confidence": c.get("confidence")} for c in latest.values()]
     chunks = {c["chunk_id"]: c for c in db.chunks(job_id)}
     sources = {cid: {"url": chunks[cid]["url"], "text": chunks[cid]["text"]}
                for cid in {c["chunk_id"] for c in claims} if cid in chunks}

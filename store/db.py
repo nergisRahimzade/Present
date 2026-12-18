@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS scripts (
 CREATE TABLE IF NOT EXISTS claims (
     job_id TEXT NOT NULL, claim_id TEXT NOT NULL, version INTEGER NOT NULL, text TEXT NOT NULL,
     verdict TEXT, quote TEXT, chunk_id TEXT, reasoning TEXT,
+    sentence_id TEXT, type TEXT, confidence REAL, checks TEXT,
     PRIMARY KEY (job_id, claim_id, version)
 );
 CREATE TABLE IF NOT EXISTS reports (
@@ -61,9 +62,23 @@ def connect():
         conn.close()
 
 
+# Columns added after the first release: (table, column, type). init() adds any
+# that an existing database is missing, so old jobs.db files keep working.
+MIGRATIONS = [
+    ("claims", "sentence_id", "TEXT"),
+    ("claims", "type", "TEXT"),
+    ("claims", "confidence", "REAL"),
+    ("claims", "checks", "TEXT"),
+]
+
+
 def init() -> None:
     with connect() as c:
         c.executescript(SCHEMA)
+        for table, column, kind in MIGRATIONS:
+            have = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
+            if column not in have:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
 
 def create_job(job_id: str, urls: list[str], length_sec: int, audience: str) -> None:
@@ -155,12 +170,20 @@ def scripts(job_id: str) -> list[dict]:
     return [{"version": r["version"], **json.loads(r["data"])} for r in rows]
 
 
+CLAIM_COLUMNS = ["job_id", "claim_id", "version", "text", "verdict", "quote", "chunk_id",
+                 "reasoning", "sentence_id", "type", "confidence", "checks"]
+
+
 def upsert_claims(job_id: str, items: list[dict]) -> None:
+    """One row per (claim_id, version). A sentence may have several atomic claims."""
+    cols = ", ".join(CLAIM_COLUMNS)
+    marks = ", ".join("?" for _ in CLAIM_COLUMNS)
     with connect() as c:
         c.executemany(
-            "INSERT OR REPLACE INTO claims VALUES (?,?,?,?,?,?,?,?)",
+            f"INSERT OR REPLACE INTO claims ({cols}) VALUES ({marks})",
             [(job_id, i["claim_id"], i["version"], i["text"], i.get("verdict"), i.get("quote"),
-              i.get("chunk_id"), i.get("reasoning")) for i in items],
+              i.get("chunk_id"), i.get("reasoning"), i.get("sentence_id"), i.get("type"),
+              i.get("confidence"), json.dumps(i.get("checks") or [])) for i in items],
         )
 
 
@@ -168,7 +191,12 @@ def claims(job_id: str) -> list[dict]:
     with connect() as c:
         rows = c.execute("SELECT * FROM claims WHERE job_id=? ORDER BY claim_id, version",
                          (job_id,)).fetchall()
-    return [dict(r) for r in rows]
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["checks"] = json.loads(d["checks"]) if d.get("checks") else []
+        out.append(d)
+    return out
 
 
 def set_report(job_id: str, version: int, score: float | None, data: dict) -> None:
