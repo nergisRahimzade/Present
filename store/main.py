@@ -15,20 +15,33 @@ Run: uvicorn store.main:app --port 8000   (from the repo root)
 
 from __future__ import annotations
 
+import hmac
 import json
+import os
 import re
 import uuid
 from datetime import datetime, timezone
 from typing import Literal
 
 import httpx
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from shared.config import AUDIO_DIR, ROOT, scraper_rest_url
 from store import db
+
+# Internal write routes (everything agents POST) need this token when it is set.
+# The website only creates jobs (POST /jobs) and reads, which stay open.
+JOBSTORE_TOKEN = os.getenv("JOBSTORE_TOKEN", "").strip()
+
+
+def require_token(x_jobstore_token: str | None = Header(default=None)) -> None:
+    if JOBSTORE_TOKEN and not hmac.compare_digest(x_jobstore_token or "", JOBSTORE_TOKEN):
+        raise HTTPException(401, "missing or wrong X-Jobstore-Token")
+
 
 app = FastAPI(title="Present job store")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
@@ -73,9 +86,25 @@ async def _send_to_scraper(job_id: str, body: dict) -> None:
         db.set_status(job_id, "failed", error=msg)
 
 
+HEALTH_AGENTS = [a for a in os.getenv("HEALTH_AGENTS", "").split(",") if a]
+
+
 @app.get("/health")
-def health():
-    return {"ok": True}
+async def health():
+    """ok only if every agent in HEALTH_AGENTS answers on its port (503 otherwise).
+    Set by scripts/run_server.py; empty means only the store itself is checked."""
+    from shared.config import PORTS
+
+    agents = {}
+    async with httpx.AsyncClient(timeout=2) as client:
+        for a in HEALTH_AGENTS:
+            try:
+                await client.get(f"http://127.0.0.1:{PORTS[a]}/")
+                agents[a] = "ready"
+            except (httpx.HTTPError, KeyError):
+                agents[a] = "down"
+    ok = all(v == "ready" for v in agents.values())
+    return JSONResponse({"ok": ok, "agents": agents}, status_code=200 if ok else 503)
 
 
 @app.post("/jobs")
@@ -181,14 +210,14 @@ def get_job(job_id: str, request: Request):
     }
 
 
-@app.post("/jobs/{job_id}/status")
+@app.post("/jobs/{job_id}/status", dependencies=[Depends(require_token)])
 def set_status(job_id: str, body: StatusIn):
     _require(job_id)
     db.set_status(job_id, body.status, body.error)
     return {"ok": True}
 
 
-@app.post("/jobs/{job_id}/angle")
+@app.post("/jobs/{job_id}/angle", dependencies=[Depends(require_token)])
 def set_angle(job_id: str, body: dict):
     _require(job_id)
     db.set_angle(job_id, str(body["angle"]))
@@ -203,7 +232,7 @@ def get_events(job_id: str, after: int = 0):
             for e in db.events(job_id, after)]
 
 
-@app.post("/jobs/{job_id}/events")
+@app.post("/jobs/{job_id}/events", dependencies=[Depends(require_token)])
 def add_event(job_id: str, body: EventIn):
     _require(job_id)
     db.add_event(job_id, body.agent, body.message, body.level)
@@ -216,7 +245,7 @@ def get_brief(job_id: str):
     return db.brief(job_id)
 
 
-@app.post("/jobs/{job_id}/brief")
+@app.post("/jobs/{job_id}/brief", dependencies=[Depends(require_token)])
 def set_brief(job_id: str, body: dict):
     _require(job_id)
     db.set_brief(job_id, body)
@@ -229,7 +258,7 @@ def get_chunks(job_id: str):
     return db.chunks(job_id)
 
 
-@app.post("/jobs/{job_id}/chunks")
+@app.post("/jobs/{job_id}/chunks", dependencies=[Depends(require_token)])
 def set_chunks(job_id: str, body: list[dict]):
     _require(job_id)
     db.set_chunks(job_id, body)
@@ -242,7 +271,7 @@ def get_scripts(job_id: str):
     return db.scripts(job_id)
 
 
-@app.post("/jobs/{job_id}/scripts")
+@app.post("/jobs/{job_id}/scripts", dependencies=[Depends(require_token)])
 def set_script(job_id: str, body: dict):
     """body: {"version": 1, "sentences": [{"claim_id": "c1", "text": "..."}], ...}"""
     _require(job_id)
@@ -257,7 +286,7 @@ def get_claims(job_id: str):
     return db.claims(job_id)
 
 
-@app.post("/jobs/{job_id}/claims")
+@app.post("/jobs/{job_id}/claims", dependencies=[Depends(require_token)])
 def set_claims(job_id: str, body: list[dict]):
     _require(job_id)
     db.upsert_claims(job_id, body)
@@ -270,7 +299,7 @@ def get_reports(job_id: str):
     return db.reports(job_id)
 
 
-@app.post("/jobs/{job_id}/reports")
+@app.post("/jobs/{job_id}/reports", dependencies=[Depends(require_token)])
 def set_report(job_id: str, body: dict):
     _require(job_id)
     version = int(body.pop("version"))
@@ -284,7 +313,7 @@ def get_outputs(job_id: str):
     return db.outputs(job_id)
 
 
-@app.post("/jobs/{job_id}/outputs")
+@app.post("/jobs/{job_id}/outputs", dependencies=[Depends(require_token)])
 def set_output(job_id: str, body: dict):
     """body: {"kind": "audio_url", "value": "/audio/abc.wav"}"""
     _require(job_id)

@@ -164,6 +164,11 @@ def make_agent(name: str):
     readme = ROOT / "docs" / "agents" / f"{name}.md"
 
     if AGENT_MODE == "mailbox":
+        if not os.getenv(f"{name.upper()}_HANDLE") and not _agent_env(name).get(
+                "AGENT_SEED_PHRASE"):
+            print(f"[{name}] warning: {name.upper()}_HANDLE not set, publishing as "
+                  f"@{handle_for(name)}. Set it to keep an existing handle (e.g. coby-{name}).",
+                  flush=True)
         agent = Agent(
             name=title, seed=seed_for(name), port=port, mailbox=True,
             handle=handle_for(name), description=description,

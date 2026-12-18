@@ -13,9 +13,18 @@ Job store + the four pipeline agents in one container (they talk over localhost)
 | Root directory | repo root |
 | Build command | `pip install -r requirements.txt` |
 | Start command | `bash scripts/start_server.sh` |
-| Env vars | `ASI_ONE_API_KEY`, `GITHUB_TOKEN`, `AGENT_MODE=local` (see step 3 for `mailbox`) |
+| Health check path | `/health` |
+| Env vars | `ASI_ONE_API_KEY`, `GITHUB_TOKEN`, `JOBSTORE_TOKEN` (any long random string), `AGENT_MODE=local` (see step 3 for `mailbox`) |
 
-Check it: `https://<backend>.onrender.com/health` returns `{"ok": true}` and `/docs` shows the API.
+`scripts/start_server.sh` runs a supervisor (`scripts/run_server.py`):
+- the job store only starts once all four agents answer on their ports; if one exits or isn't
+  ready within `READY_TIMEOUT_SEC` (60 s), the deploy fails instead of looking healthy;
+- `/health` returns `{"ok": true, "agents": {...}}` only while every agent answers, and 503 otherwise;
+- if any process dies later, the service exits so Render restarts it.
+
+**Writes are protected:** with `JOBSTORE_TOKEN` set, every internal write route (`POST /jobs/{id}/...`)
+needs the header `X-Jobstore-Token`. The agents send it automatically. The website only uses
+`POST /jobs` and GETs, which stay open. Set the same token anywhere agents run outside this container.
 
 Notes:
 - SQLite and audio files live on the container disk and are wiped on redeploy. Fine for the demo.
@@ -40,7 +49,17 @@ under Coby's Agentverse account as **mailbox** agents. Two ways to serve them:
 
 **A. Mailbox from the backend container (recommended).** Set on the backend service:
 `AGENT_MODE=mailbox`, `SCRAPER_SEED`, `PITCH_SEED`, `VERIFIER_SEED` (Coby's three seeds),
-`TTS_SEED` (any new secret phrase), and Coby's `AGENTVERSE_API_KEY`.
+`TTS_SEED` (any new secret phrase), Coby's `AGENTVERSE_API_KEY`, and the handles explicitly:
+
+```
+SCRAPER_HANDLE=coby-scraper
+PITCH_HANDLE=coby-pitch
+VERIFIER_HANDLE=coby-verifier
+```
+
+Without them, seeds from the root env default to `@present-*` handles, and the agents would
+re-publish their profiles under new names. `python scripts/register_agents.py --check` prints
+the handle and address each agent will use; check them against the `@coby-*` addresses first.
 The agents then keep their addresses, are reachable on ASI:One, and still talk to the job store
 and each other over localhost. Only one machine may run a given seed at a time, so stop the
 same agents on laptops.

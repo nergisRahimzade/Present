@@ -8,3 +8,4 @@ numpy
 rapidfuzz
 python-dotenv
 fetch-hackkit>=0.2.0
+pytest
