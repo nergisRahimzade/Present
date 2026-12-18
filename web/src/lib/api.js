@@ -54,8 +54,6 @@ export function normalizeJob(raw, events = []) {
     sources: {},
     rejected_evidence: 0,
     rejected_quotes: [],
-    score_v1: null,
-    score_v2: null,
     audio_url: null,
     audio_duration_sec: null,
     audio_error: null,

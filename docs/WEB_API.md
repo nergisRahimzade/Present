@@ -30,7 +30,6 @@ reports a failure; the website then marks that agent as failed.
 | `sources` | `{ [chunk_id]: { url, text } }` | source panel with the quote highlighted |
 | `rejected_evidence` | int | evidence-rejected counter |
 | `rejected_quotes` | `[{ claim_id, quote, match_score, outcome }]`, optional | counter detail |
-| `score_v1`, `score_v2` | float 0–1 or null | groundedness |
 | `audio_url`, `audio_duration_sec` | | audio player |
 | `audio_error` | str, optional | TTS failed message + browser-voice fallback |
 | `credits` | `[{ agent, creator, role }]` | credits panel |

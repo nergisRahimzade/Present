@@ -17,9 +17,9 @@ const TIMELINE = [
   [6, 'pitch', 'Draft v1 ready: 6 sentences'],
   [7, 'verifier', 'Extracted 9 claims'],
   [8.5, 'verifier', 'Rejected 1 quote that was not in the source'],
-  [9.5, 'verifier', 'v1 groundedness 62%, sending 2 claims back'],
+  [9.5, 'verifier', 'Draft v1: 2 claims failed, sending them back'],
   [11, 'pitch', 'Rewrote sentences s3, s5'],
-  [12.5, 'verifier', 'v2 groundedness 89%'],
+  [12.5, 'verifier', 'Draft v2 checked: all rewritten claims pass'],
   [14, 'tts', 'Audio ready (58 s)'],
 ]
 
@@ -137,8 +137,6 @@ export function mockJob() {
       t >= 8.5
         ? [{ claim_id: 'k4', quote: 'scrapes, writes and verifies in 45 seconds', chunk_id: 'c1', match_score: 41, outcome: 'unverifiable after retry' }]
         : [],
-    score_v1: t >= 9.5 ? 0.62 : null,
-    score_v2: t >= 12.5 ? 0.89 : null,
     // Mock has no audio file; the player falls back to the browser voice.
     audio_url: done && !failed ? '' : null,
     audio_duration_sec: done && !failed ? 58 : null,

@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { AnglePanel } from '../components/AnglePanel'
-import { AudioCard, CreditsCard, ScoreCard } from '../components/Panels'
+import { Bow } from '../components/Bow'
+import { AudioCard, CreditsCard } from '../components/Panels'
 import { Shell } from '../components/Shell'
 import { ReadmeVsCodePanel, RejectedEvidencePanel } from '../components/VerifierPanels'
 import { VerdictBadge } from '../components/VerdictBadge'
@@ -113,6 +114,7 @@ export function ResultsPage() {
           {/* Script with verdict badges */}
           <section className="card pop-in p-6 pt-9 sm:p-8 sm:pt-10">
             <span className="ribbon-band" aria-hidden />
+            <Bow className="absolute -top-3 right-8 h-7 w-12" />
             <div className="flex items-baseline justify-between">
               <h2 className="label">Script {j.script && `v${j.script.version}`}</h2>
               <span className="label">{j.claims.length} claims checked</span>
@@ -145,7 +147,6 @@ export function ResultsPage() {
           {claim && <SourcePanel claim={claim} source={j.sources[claim.chunk_id]} onClose={() => setOpenClaim(null)} />}
 
           <AnglePanel vote={j.angle_vote} angle={j.angle} />
-          <ScoreCard v1={j.score_v1} v2={j.score_v2} claims={j.claims} />
           <div className="grid gap-6 md:grid-cols-2">
             <ReadmeVsCodePanel claims={j.claims} onOpen={setOpenClaim} />
             <RejectedEvidencePanel count={j.rejected_evidence} quotes={j.rejected_quotes} />
