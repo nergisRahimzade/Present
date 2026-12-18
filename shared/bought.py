@@ -21,10 +21,11 @@ for payment, pay for it on Agentverse first or use the fallback.
 from __future__ import annotations
 
 import asyncio
+import copy
 import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from uagents import Context, Protocol
 from uagents_core.contrib.protocols.chat import (
@@ -54,45 +55,58 @@ class Reply:
 class BoughtChat:
     """Chat-protocol endpoint of one of our agents.
 
-    Replies from bought agents we are waiting on resolve `ask()`. Any other
-    chat message (an ASI:One user, another team's agent) goes to `on_user`,
-    whose returned text is sent back.
+    Replies from bought agents resolve `ask()`. Any other chat message (an ASI:One
+    user, another team's agent) goes to `on_user`, whose returned text is sent back.
+
+    Matching replies to requests: the chat protocol has no reply-to id, so every
+    request is sent in its own brand-new session, and a reply is accepted only if
+    it comes from that agent *in that session*. uAgents replies from inside a
+    handler keep the session, so normal answers match. Anything else (a late
+    answer to a timed-out request, an answer in another or a new session) is
+    dropped, and the caller falls back after its timeout. A wrong job never gets
+    someone else's audio.
     """
 
     def __init__(self, agent, on_user=None):
-        self._waiting: dict[str, asyncio.Future] = {}
+        self._pending: dict[UUID, tuple[str, asyncio.Future]] = {}
         self._on_user = on_user
         proto = Protocol(spec=chat_protocol_spec)
 
         @proto.on_message(ChatMessage)
         async def _on_chat(ctx: Context, sender: str, msg: ChatMessage):
-            await ctx.send(sender, ChatAcknowledgement(acknowledged_msg_id=msg.msg_id,
-                                                       timestamp=datetime.now(timezone.utc)))
-            fut = self._waiting.get(sender)
-            if not fut or fut.done():
-                text = msg.text().strip()
-                if self._on_user and text:
-                    try:
-                        answer = await self._on_user(ctx, sender, text)
-                    except Exception as exc:
-                        ctx.logger.exception("chat handler failed")
-                        answer = f"Sorry, something went wrong: {type(exc).__name__}: {exc}"
-                    await ctx.send(sender, ChatMessage(
-                        content=[TextContent(type="text", text=answer)], msg_id=uuid4()))
-                return
-            reply = Reply(text=msg.text())
-            for c in msg.content:
-                if isinstance(c, ResourceContent):
-                    res = c.resource if isinstance(c.resource, list) else [c.resource]
-                    reply.uris.extend(r.uri for r in res)
-            if reply.text or reply.uris:
-                fut.set_result(reply)
+            await self.handle_chat(ctx, sender, msg)
 
         @proto.on_message(ChatAcknowledgement)
         async def _on_ack(ctx: Context, sender: str, msg: ChatAcknowledgement):
             return None
 
         agent.include(proto, publish_manifest=AGENT_MODE == "mailbox")
+
+    async def handle_chat(self, ctx: Context, sender: str, msg: ChatMessage) -> None:
+        await ctx.send(sender, ChatAcknowledgement(acknowledged_msg_id=msg.msg_id,
+                                                   timestamp=datetime.now(timezone.utc)))
+        pending = self._pending.get(ctx.session)
+        if pending and pending[0] == sender and not pending[1].done():
+            reply = Reply(text=msg.text())
+            for c in msg.content:
+                if isinstance(c, ResourceContent):
+                    res = c.resource if isinstance(c.resource, list) else [c.resource]
+                    reply.uris.extend(r.uri for r in res)
+            if reply.text or reply.uris:
+                pending[1].set_result(reply)
+            return
+        if sender in {address(k) for k in ENV}:  # a bought agent we can't match: drop it
+            ctx.logger.info(f"Dropped an unmatched reply from {sender[:16]}...")
+            return
+        text = msg.text().strip()
+        if self._on_user and text:
+            try:
+                answer = await self._on_user(ctx, sender, text)
+            except Exception as exc:
+                ctx.logger.exception("chat handler failed")
+                answer = f"Sorry, something went wrong: {type(exc).__name__}: {exc}"
+            await ctx.send(sender, ChatMessage(
+                content=[TextContent(type="text", text=answer)], msg_id=uuid4()))
 
     async def ask(self, ctx: Context, kind: str, text: str, timeout: float = 45) -> Reply | None:
         addr = address(kind)
@@ -102,14 +116,24 @@ class BoughtChat:
         if AGENT_MODE != "mailbox" and addr not in local_peers():
             ctx.logger.warning(f"{ENV[kind]} set but AGENT_MODE=local: using fallback")
             return None
+        session = uuid4()
         fut = asyncio.get_running_loop().create_future()
-        self._waiting[addr] = fut
+        self._pending[session] = (addr, fut)
         try:
-            await ctx.send(addr, ChatMessage(content=[TextContent(type="text", text=text)],
-                                             msg_id=uuid4()))
+            await _with_session(ctx, session).send(
+                addr, ChatMessage(content=[TextContent(type="text", text=text)], msg_id=uuid4()))
             return await asyncio.wait_for(fut, timeout)
         except Exception as exc:  # timeout, unreachable, bad reply
             ctx.logger.warning(f"Bought {kind} agent failed ({type(exc).__name__}): fallback")
             return None
         finally:
-            self._waiting.pop(addr, None)
+            self._pending.pop(session, None)
+
+
+def _with_session(ctx: Context, session: UUID) -> Context:
+    """A copy of ctx that sends in `session` (uAgents has no public API for this)."""
+    clone = copy.copy(ctx)
+    clone._session = session
+    if hasattr(ctx, "_outbound_messages"):
+        clone._outbound_messages = {}
+    return clone

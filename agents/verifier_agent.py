@@ -21,7 +21,7 @@ from uagents import Context
 from shared import jobstore, llm
 from shared.bought import BoughtChat
 from shared.chat_entry import verify_reply
-from shared.config import address_for, make_agent
+from shared.config import make_agent
 from shared.messages import DraftReady, FixRequest, Verified
 
 agent = make_agent("verifier")
@@ -127,10 +127,10 @@ async def on_draft(ctx: Context, sender: str, msg: DraftReady):
     try:
         failed, score = await verify(msg.job_id, msg.version)
         if failed and msg.version == 1:
-            await ctx.send(address_for("pitch"),
+            await jobstore.send_next(ctx, "pitch",
                            FixRequest(job_id=msg.job_id, failed_claim_ids=failed))
         else:
-            await ctx.send(address_for("tts"), Verified(job_id=msg.job_id, score=score))
+            await jobstore.send_next(ctx, "tts", Verified(job_id=msg.job_id, score=score))
     except Exception as exc:
         ctx.logger.exception("verify failed")
         await jobstore.fail(msg.job_id, NAME, exc)
