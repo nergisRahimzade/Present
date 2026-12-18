@@ -4,7 +4,7 @@ import { AGENT_INFO } from '../lib/verdicts'
 export function AnglePanel({ vote, angle }) {
   if (!vote) {
     return (
-      <section className="card p-6">
+      <section className="card pop-in p-6">
         <h2 className="label">How the agents decided</h2>
         <p className="mt-4 text-sm text-roast">
           {angle ? `No vote this time, so the pitch used the default angle: ${angle}.` : 'The agents haven\u2019t voted on an angle yet.'}
@@ -16,10 +16,10 @@ export function AnglePanel({ vote, angle }) {
   const voters = (a) => vote.votes.filter((v) => v.choice === a).map((v) => AGENT_INFO[v.voter]?.name ?? v.voter)
 
   return (
-    <section className="card p-6">
+    <section className="card pop-in p-6">
       <div className="flex items-baseline justify-between">
         <h2 className="label">How the agents decided</h2>
-        <span className="font-mono text-xs text-sage">
+        <span className="font-mono text-xs text-[#8a6f3e]">
           winner: {vote.winner} ({tally(vote.winner)} of {vote.votes.length})
         </span>
       </div>
@@ -29,7 +29,7 @@ export function AnglePanel({ vote, angle }) {
           return (
             <li
               key={p.agent}
-              className={`well flex flex-col gap-2 px-4 py-3.5 ${won ? 'ring-2 ring-sage/60' : ''}`}
+              className={`well flex flex-col gap-2 px-4 py-3.5 ${won ? 'ring-2 ring-gold' : ''}`}
             >
               <span className="label">{AGENT_INFO[p.agent]?.name ?? p.agent} proposes</span>
               <span className="font-display text-xl">{p.angle}</span>

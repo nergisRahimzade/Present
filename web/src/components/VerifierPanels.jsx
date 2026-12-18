@@ -9,7 +9,7 @@ export function ReadmeVsCodePanel({ claims, onOpen }) {
   const failed = rows.filter((r) => r.check.result === 'fail').length
 
   return (
-    <section className="card p-6">
+    <section className="card pop-in p-6">
       <div className="flex items-baseline justify-between">
         <h2 className="label">README vs code</h2>
         {rows.length > 0 && (
@@ -46,7 +46,7 @@ export function ReadmeVsCodePanel({ claims, onOpen }) {
 /** Quotes the judge made up (failed the quote check), which the Verifier threw out. */
 export function RejectedEvidencePanel({ count, quotes = [] }) {
   return (
-    <section className="card p-6">
+    <section className="card pop-in p-6">
       <h2 className="label">Evidence rejected</h2>
       <div className="mt-3 flex items-end gap-3">
         <p className="font-display text-5xl leading-none tabular-nums">{count}</p>

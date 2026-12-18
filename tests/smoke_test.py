@@ -11,6 +11,8 @@ dead address, then checks:
 
 Run from the repo root:  .venv/bin/python tests/smoke_test.py
 With the real ASI:One LLM from .env:  .venv/bin/python tests/smoke_test.py --llm
+With Coby's HackAgent as the Pitch step (agents/pitch/agent.py, needs `uv sync`
+in agents/pitch first):  .venv/bin/python tests/smoke_test.py --hackkit-pitch
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ FIXTURES = ROOT / "tests" / "fixtures"
 PY = sys.executable
 BASE = 18000  # spare ports so a running dev stack is not disturbed
 USE_LLM = "--llm" in sys.argv
+HACKKIT_PITCH = "--hackkit-pitch" in sys.argv
 
 
 def serve_fixtures() -> int:
@@ -52,7 +55,7 @@ def serve_fixtures() -> int:
 FAKE_TTS_SEED = "present-smoke-fake-tts-seed"
 DEAD_PERSONA_SEED = "present-smoke-dead-persona-seed"
 PROBE_SEED = "present-smoke-chat-probe-seed"
-FAKE_AUDIO = "https://example.com/fake-pitch.mp3"
+FAKE_AUDIO = "http://127.0.0.1:{port}/tone.wav"  # a real, playable file
 
 
 def _addr(seed: str) -> str:
@@ -61,7 +64,7 @@ def _addr(seed: str) -> str:
     return Identity.from_seed(seed, 0).address
 
 
-def start_stack(tmp: Path) -> tuple[list[subprocess.Popen], str]:
+def start_stack(tmp: Path, fixture_port: int) -> tuple[list[subprocess.Popen], str, dict]:
     tts_addr, persona_addr = _addr(FAKE_TTS_SEED), _addr(DEAD_PERSONA_SEED)
     env = {
         **os.environ,
@@ -83,7 +86,8 @@ def start_stack(tmp: Path) -> tuple[list[subprocess.Popen], str]:
         "BOUGHT_TIMEOUT_SEC": "4",
         # bought TTS: 1st call returns a link, 2nd returns none -> `say` fallback
         "FAKE_PORT": str(BASE + 10), "FAKE_SEED": FAKE_TTS_SEED,
-        "FAKE_REPLIES": f"Here is your audio: {FAKE_AUDIO}|Sorry, out of credits.",
+        "FAKE_REPLIES": f"Here is your audio: {FAKE_AUDIO.format(port=fixture_port)}"
+                        "|Sorry, out of credits.",
     }
     if not USE_LLM:  # force the keyless stub path even if .env has keys
         env.update({"ASI_ONE_API_KEY": "", "LLM_API_KEY": ""})
@@ -92,6 +96,10 @@ def start_stack(tmp: Path) -> tuple[list[subprocess.Popen], str]:
     cmds = {"store": [PY, "-m", "uvicorn", "store.main:app", "--port", str(BASE)]}
     for a in ["scraper", "pitch", "verifier", "tts"]:
         cmds[a] = [PY, "-m", f"agents.{a}_agent"]
+    if HACKKIT_PITCH:
+        pitch_py = ROOT / "agents" / "pitch" / ".venv" / "bin" / "python"
+        cmds["pitch"] = [str(pitch_py), "agents/pitch/agent.py"]
+        env.update({"AGENT_SEED_PHRASE": env["PITCH_SEED"], "AGENTVERSE_API_KEY": ""})
     cmds["fake_tts"] = [PY, "tests/fake_bought_agent.py"]
     procs = [subprocess.Popen(c, cwd=ROOT, env=env, stdout=open(logs / f"{n}.log", "w"),
                               stderr=subprocess.STDOUT) for n, c in cmds.items()]
@@ -134,7 +142,7 @@ def wait_for(url: str, job_id: str, timeout: float = 240 if USE_LLM else 90) -> 
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="present-smoke-"))
     port = serve_fixtures()
-    procs, url, env = start_stack(tmp)
+    procs, url, env = start_stack(tmp, port)
     ok = True
     try:
         # 1. happy path
@@ -159,7 +167,7 @@ def main() -> int:
             "dead link skipped with warning": any(e["level"] == "warning" and "missing" in
                                                   e["message"] for e in events),
             "persona down -> angle technical": job["angle"] == "technical",
-            "audio from bought TTS agent": job["audio_url"] == FAKE_AUDIO,
+            "audio from bought TTS agent": job["audio_url"] == FAKE_AUDIO.format(port=port),
         }
         print(f"   score before {job['score_before']}, after {job['score_after']}")
         for sent in (job["script"] or {}).get("sentences", []):
@@ -178,10 +186,19 @@ def main() -> int:
             r = httpx.post(f"{url}/jobs", json={
                 "urls": [f"http://127.0.0.1:{port}/demo_project.html"]})
             job3 = wait_for(url, r.json()["job_id"])
-            checks["TTS fallback to `say` served"] = (
-                job3["status"] == "done" and job3["outputs"].get("audio_source") == "say"
-                and httpx.get(job3["audio_url"]).status_code == 200
-                and (job3["audio_duration_sec"] or 0) > 1)
+            # On a Mac whose `say` works we get a WAV; where `say` gives no usable
+            # audio, the job must still finish with audio_error (browser voice).
+            if job3["outputs"].get("audio_source") == "say":
+                print("   TTS fallback: macOS say")
+                checks["TTS fallback served (say)"] = (
+                    job3["status"] == "done"
+                    and httpx.get(job3["audio_url"]).status_code == 200
+                    and (job3["audio_duration_sec"] or 0) > 1)
+            else:
+                print(f"   TTS fallback: browser voice ({job3.get('audio_error')})")
+                checks["TTS fallback served (browser voice)"] = (
+                    job3["status"] == "done" and not job3["audio_url"]
+                    and bool(job3.get("audio_error")))
             checks["website fields present"] = all(k in job3 for k in (
                 "agents", "warnings", "sources", "score_v1", "score_v2", "credits",
                 "rejected_evidence")) and all(a["status"] == "done" for a in job3["agents"])

@@ -23,3 +23,10 @@ To use the real job store, run it on port 8000 and start with `VITE_USE_MOCK=fal
 - `src/pages/ResultsPage.jsx`: live agent view, script with verdict badges, source panel, scores, audio, credits
 - `src/lib/mock.js`: the fake job. Fields marked ASSUMED aren't in the design doc yet
 - `src/index.css`: coffee shop palette and the few custom effects
+
+## Opening animation
+
+`src/intro/`: a pen-sketch gift box that pops open into a snow globe, played once per
+browser session (skip with the button or any key; off for reduced motion; `/?intro` replays it).
+The model is built by `blender/build_scene.py` (Blender 5.3 or `pip install bpy`) and exported to
+`public/present.glb`: `python blender/build_scene.py public/present.glb`.

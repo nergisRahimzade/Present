@@ -106,7 +106,7 @@ def address_for(name: str) -> str:
 
 # Handles of Coby's template agents; used when we run under his seed, so the
 # Agentverse profile keeps the @handle the team already knows.
-TEMPLATE_HANDLES = {"scraper": "coby-scraper", "pitch": "coby-pitch", "verifier": "coby-verifier"}
+TEMPLATE_HANDLES = {"scraper": "winterhack-scraper", "pitch": "coby-pitch", "verifier": "coby-verifier"}
 
 
 def handle_for(name: str) -> str:
@@ -128,7 +128,8 @@ def local_peers() -> dict[str, str]:
 
 
 def scraper_rest_url() -> str:
-    return f"http://127.0.0.1:{PORTS['scraper']}/job"
+    """Where the job store sends JobRequest. SCRAPER_URL overrides it."""
+    return os.getenv("SCRAPER_URL", f"http://127.0.0.1:{PORTS['scraper']}/job")
 
 
 def _local_resolver():
@@ -163,6 +164,11 @@ def make_agent(name: str):
     readme = ROOT / "docs" / "agents" / f"{name}.md"
 
     if AGENT_MODE == "mailbox":
+        if not os.getenv(f"{name.upper()}_HANDLE") and not _agent_env(name).get(
+                "AGENT_SEED_PHRASE"):
+            print(f"[{name}] warning: {name.upper()}_HANDLE not set, publishing as "
+                  f"@{handle_for(name)}. Set it to keep an existing handle (see the handle in agents/{name}/agent.py).",
+                  flush=True)
         agent = Agent(
             name=title, seed=seed_for(name), port=port, mailbox=True,
             handle=handle_for(name), description=description,

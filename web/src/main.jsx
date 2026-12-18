@@ -2,11 +2,13 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import './index.css'
+import { Intro } from './intro/Intro'
 import { InputPage } from './pages/InputPage'
 import { ResultsPage } from './pages/ResultsPage'
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
+    <Intro />
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<InputPage />} />

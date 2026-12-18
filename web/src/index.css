@@ -1,5 +1,6 @@
 @import 'tailwindcss';
 @import '@fontsource-variable/fraunces';
+@import '@fontsource-variable/caveat';
 @import '@fontsource/ibm-plex-sans/400.css';
 @import '@fontsource/ibm-plex-sans/500.css';
 @import '@fontsource/ibm-plex-sans/600.css';
@@ -13,23 +14,27 @@
 */
 @theme {
   --font-display: 'Fraunces Variable', Georgia, serif;
+  --font-hand: 'Caveat Variable', 'Bradley Hand', cursive; /* headings: handwritten, like the intro's pen */
   --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
 
-  --color-oat: #efe7da;      /* page */
-  --color-crema: #e5d8c3;    /* wells, dividers */
-  --color-paper: #faf6ef;    /* cards */
-  --color-espresso: #2b211b; /* ink */
-  --color-roast: #5e4636;    /* secondary ink */
-  --color-mocha: #9a7b60;    /* muted labels */
-  --color-sage: #5f6f52;     /* the one interactive color */
-  --color-sage-deep: #47543d;
-  --color-sage-soft: #dfe3d3;
+  /* "Velvet ribbon" palette. Token names are from the first (coffee) theme. */
+  --color-oat: #f5f0e8;      /* page: ivory */
+  --color-crema: #e6ddcf;    /* wells, dividers */
+  --color-paper: #fbf8f3;    /* cards */
+  --color-espresso: #2b2b2b; /* ink: charcoal */
+  --color-roast: #4d4744;    /* secondary ink */
+  --color-mocha: #8f8478;    /* muted labels */
+  --color-sage: #2f4a42;     /* the one interactive color: spruce */
+  --color-sage-deep: #233832;
+  --color-sage-soft: #dbe3dd;
+  --color-wine: #7a2e3a;
+  --color-gold: #b8975a;
 
-  --color-v-supported: #5f6f52;
-  --color-v-contradicted: #a4573c;
-  --color-v-mismatch: #b88a3b;
-  --color-v-nei: #7d6a8a;
+  --color-v-supported: #2f4a42;
+  --color-v-contradicted: #7a2e3a;
+  --color-v-mismatch: #b8975a;
+  --color-v-nei: #6f6787;
   --color-v-unverifiable: #8c8279;
 }
 
@@ -55,14 +60,45 @@
 }
 
 @layer components {
-  /* Tactile card: light top edge, soft drop, no hard border. */
+  /* Card drawn like the intro: a loose pen outline (two passes) and a hatched
+     shadow offset down-right, instead of a border and a drop shadow. */
   .card {
-    background: var(--color-paper);
-    border-radius: 1.25rem;
-    box-shadow:
-      inset 0 1px 0 #fff,
-      0 0 0 1px rgb(43 33 27 / 0.06),
-      0 12px 32px -18px rgb(43 33 27 / 0.35);
+    position: relative;
+    border-radius: 0.9rem;
+  }
+  /* Paper fill plus the pen outline. Drawn on pseudo-elements (paper above the
+     hatch) so it works even when the card is transformed by an animation. */
+  .card::before {
+    content: '';
+    position: absolute;
+    inset: -3px;
+    z-index: -1;
+    padding: 3px;
+    pointer-events: none;
+    background:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cg fill='none' stroke='%232B2B2B' stroke-linecap='round' vector-effect='non-scaling-stroke'%3E%3Cpath vector-effect='non-scaling-stroke' stroke-width='1.4' d='M2.4 3.1C25 2.2 60 3.4 97.6 2.6c.9 25-.6 60 .5 94.6-30 .8-62-.6-95.5.6C1.8 70 3 35 2.4 3.1'/%3E%3Cpath vector-effect='non-scaling-stroke' stroke-width='.8' opacity='.55' d='M3.2 2.2C40 3.4 70 1.8 98.4 3.5c-.9 30 .7 62-.4 94.3-35-.9-60 .6-95.6-.2.8-31-.5-62 .8-95.4'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat border-box,
+      linear-gradient(var(--color-paper), var(--color-paper)) content-box;
+  }
+  .card::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -2;
+    transform: translate(7px, 8px);
+    background: repeating-linear-gradient(-45deg, rgb(43 43 43 / 0.28) 0 1px, transparent 1px 5px);
+    pointer-events: none;
+  }
+  .card { isolation: isolate; }
+  /* Thin wine ribbon across the top of a card, with gold edges. */
+  .ribbon-band {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 9px;
+    border-radius: 0.9rem 0.9rem 0 0;
+    background: var(--color-wine);
+    box-shadow: inset 0 -1.5px 0 var(--color-gold), inset 0 1.5px 0 rgb(255 255 255 / 0.18);
   }
   .well {
     background: color-mix(in oklab, var(--color-crema) 55%, transparent);
@@ -76,19 +112,28 @@
     text-transform: uppercase;
     color: var(--color-mocha);
   }
-  /* Receipt edge: a row of half-circle bites along the bottom of the ticket. */
-  .ticket-edge {
-    mask: radial-gradient(circle 7px at 50% 100%, #0000 98%, #000) 50% 0 / 22px 100% repeat-x;
-  }
 }
+
+/* Subtle squash-and-bounce when something appears. Paused while the intro plays,
+   so the page lands right as the intro hands over to it. */
+.pop-in { animation: pop-in 0.5s cubic-bezier(0.3, 1.4, 0.5, 1) both; }
+.pop-in:nth-child(2) { animation-delay: 0.06s; }
+.pop-in:nth-child(3) { animation-delay: 0.12s; }
+@keyframes pop-in {
+  0% { opacity: 0; transform: translateY(10px) scale(0.97, 1.03); }
+  55% { opacity: 1; transform: translateY(-2px) scale(1.012, 0.985); }
+  100% { transform: none; }
+}
+html.intro-playing .pop-in { animation-play-state: paused; }
 
 /* Slot-roll chip (hero). Words slide through a fixed window, then settle. */
 .slot {
   position: relative;
   display: inline-block;
-  height: 1.18em;
+  height: 1.25em;
   overflow: hidden;
   vertical-align: bottom;
+  margin-right: -0.12em; /* the extra room sits under the full stop, not as a gap */
   transition: width 0.28s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 .slot > b {
@@ -138,3 +183,12 @@
     transition: none !important;
   }
 }
+
+/* Opening animation wordmark: inked in left to right in stepped jumps. */
+.intro-mark.on > * { animation: ink-in 0.55s steps(7) both; }
+.intro-mark.on > :nth-child(2) { animation-delay: 0.35s; }
+@keyframes ink-in {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+.intro canvas.live { cursor: grab; }

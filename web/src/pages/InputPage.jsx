@@ -58,18 +58,18 @@ export function InputPage() {
   return (
     <Shell>
       <div className="grid items-start gap-12 pt-6 lg:grid-cols-[1.1fr_1fr] lg:pt-16">
-        <section>
-          <p className="label">Verified pitch bar</p>
-          <h1 className="mt-4 font-display text-5xl leading-[1.05] font-medium tracking-tight sm:text-6xl">
+        <section className="pop-in">
+          <p className="label">Verified pitch workshop</p>
+          <h1 className="mt-4 font-hand text-6xl leading-[0.98] font-semibold sm:text-7xl">
             A pitch where every claim is{' '}
-            <SlotWord words={HERO_WORDS} className="text-sage italic" />.
+            <SlotWord words={HERO_WORDS} className="text-wine" />.
           </h1>
           <p className="mt-6 max-w-md text-lg leading-relaxed text-roast">
             Paste your links. Our agents write the pitch, then check each sentence against your
             sources and show you the quote behind it.
           </p>
           <ol className="mt-10 grid max-w-md gap-3 font-mono text-sm text-roast">
-            {['Grind: scrape your links into a brief', 'Brew: write the script', 'Taste: verify every claim, fix what fails'].map((s, i) => (
+            {['Gather: scrape your links into a brief', 'Wrap: write the script', 'Check: verify every claim, fix what fails'].map((s, i) => (
               <li key={s} className="flex gap-3">
                 <span className="text-mocha">0{i + 1}</span>
                 {s}
@@ -78,10 +78,10 @@ export function InputPage() {
           </ol>
         </section>
 
-        <form onSubmit={submit} noValidate className="card ticket-edge pb-10">
+        <form onSubmit={submit} noValidate className="card pop-in pb-9">
           <div className="flex items-baseline justify-between border-b border-dashed border-crema px-7 py-5">
-            <h2 className="font-display text-2xl font-medium">Your order</h2>
-            <span className="label">new ticket</span>
+            <h2 className="font-hand text-4xl leading-none font-semibold">Your gift</h2>
+            <span className="label">gift tag</span>
           </div>
 
           <div className="grid gap-5 px-7 pt-6">
@@ -110,14 +110,14 @@ export function InputPage() {
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="grid gap-1.5">
-                <span className="text-sm font-medium">Size</span>
+                <span className="text-sm font-medium">Box size</span>
                 <Segmented
                   name="length"
                   value={length}
                   onChange={setLength}
                   options={[
-                    { value: '60', label: 'Single', sub: '1 min' },
-                    { value: '180', label: 'Double', sub: '3 min' },
+                    { value: '60', label: 'Small box', sub: '1 min' },
+                    { value: '180', label: 'Large box', sub: '3 min' },
                   ]}
                 />
               </div>
@@ -140,9 +140,9 @@ export function InputPage() {
             <button
               type="submit"
               disabled={busy}
-              className="mt-2 rounded-full bg-sage px-6 py-3.5 font-medium text-paper shadow-[0_1px_0_rgb(255_255_255/.25)_inset] transition hover:bg-sage-deep active:translate-y-px disabled:opacity-60"
+              className="mt-2 rounded-full bg-wine px-6 py-3.5 font-medium text-paper shadow-[0_1px_0_rgb(255_255_255/.25)_inset] transition hover:bg-[#65242f] active:translate-y-px disabled:opacity-60"
             >
-              {busy ? 'Starting…' : 'Generate verified pitch'}
+              {busy ? 'Wrapping…' : 'Wrap it'}
             </button>
           </div>
         </form>

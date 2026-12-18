@@ -21,13 +21,21 @@ def client(tmp_path, monkeypatch):
     import store.main
     importlib.reload(store.db)
     importlib.reload(store.main)
-    monkeypatch.setattr(store.main, "_send_to_scraper", lambda *a, **k: _noop())
+    monkeypatch.setattr(store.main, "_send_to_scraper", _noop)
     from fastapi.testclient import TestClient
-    return TestClient(store.main.app)
+    headers = {}
+    if store.main.JOBSTORE_TOKEN:
+        headers["X-Jobstore-Token"] = store.main.JOBSTORE_TOKEN
+    return TestClient(store.main.app, headers=headers)
 
 
-async def _noop():
+async def _noop(*args, **kwargs):
     return None
+
+
+def _write(client, path, json):
+    response = client.post(path, json=json)
+    assert response.is_success, (path, response.status_code, response.text)
 
 
 def _job(client):
@@ -36,10 +44,10 @@ def _job(client):
 
 def test_atomic_claims_are_all_returned(client):
     j = _job(client)
-    client.post(f"/jobs/{j}/chunks", json=[{"chunk_id": "k0", "url": "u", "text": "72% of users"}])
-    client.post(f"/jobs/{j}/scripts", json={"version": 1, "sentences": [
+    _write(client, f"/jobs/{j}/chunks", json=[{"chunk_id": "k0", "url": "u", "text": "72% of users"}])
+    _write(client, f"/jobs/{j}/scripts", json={"version": 1, "sentences": [
         {"sentence_id": "s1", "claim_id": "s1", "text": "Fast and loved by 72% of users."}]})
-    client.post(f"/jobs/{j}/claims", json=[
+    _write(client, f"/jobs/{j}/claims", json=[
         {"claim_id": "s1-c1", "sentence_id": "s1", "version": 1, "text": "It is fast",
          "type": "qualitative", "verdict": "not_enough_info", "quote": "", "chunk_id": None,
          "confidence": 0.4, "checks": []},
@@ -59,21 +67,21 @@ def test_atomic_claims_are_all_returned(client):
 
 def test_rewritten_sentence_drops_v1_verdicts(client):
     j = _job(client)
-    client.post(f"/jobs/{j}/scripts", json={"version": 1, "sentences": [
+    _write(client, f"/jobs/{j}/scripts", json={"version": 1, "sentences": [
         {"sentence_id": "s1", "text": "Used by 90% of teams."},
         {"sentence_id": "s2", "text": "Built with FastAPI."}]})
-    client.post(f"/jobs/{j}/claims", json=[
+    _write(client, f"/jobs/{j}/claims", json=[
         {"claim_id": "s1-c1", "sentence_id": "s1", "version": 1, "text": "90% of teams",
          "verdict": "contradicted"},
         {"claim_id": "s2-c1", "sentence_id": "s2", "version": 1, "text": "FastAPI",
          "verdict": "supported"}])
-    client.post(f"/jobs/{j}/scripts", json={"version": 2, "rewritten": ["s1"], "sentences": [
+    _write(client, f"/jobs/{j}/scripts", json={"version": 2, "rewritten": ["s1"], "sentences": [
         {"sentence_id": "s1", "text": "Used by 72% of teams."},
         {"sentence_id": "s2", "text": "Built with FastAPI."}]})
     claims = client.get(f"/jobs/{j}").json()["claims"]
     # s1 was rewritten and not re-verified yet: its old verdict must not show
     assert [c["claim_id"] for c in claims] == ["s2-c1"]
-    client.post(f"/jobs/{j}/claims", json=[
+    _write(client, f"/jobs/{j}/claims", json=[
         {"claim_id": "s1-c1", "sentence_id": "s1", "version": 2, "text": "72% of teams",
          "verdict": "supported"}])
     claims = {c["claim_id"]: c for c in client.get(f"/jobs/{j}").json()["claims"]}
@@ -82,9 +90,9 @@ def test_rewritten_sentence_drops_v1_verdicts(client):
 
 def test_old_claims_without_sentence_id_still_work(client):
     j = _job(client)
-    client.post(f"/jobs/{j}/scripts", json={"version": 1, "sentences": [
+    _write(client, f"/jobs/{j}/scripts", json={"version": 1, "sentences": [
         {"claim_id": "c1", "text": "Hello."}]})
-    client.post(f"/jobs/{j}/claims", json=[
+    _write(client, f"/jobs/{j}/claims", json=[
         {"claim_id": "c1", "version": 1, "text": "Hello.", "verdict": "supported"}])
     claims = client.get(f"/jobs/{j}").json()["claims"]
     assert claims[0]["sentence_id"] == "c1"

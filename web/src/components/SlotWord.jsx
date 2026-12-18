@@ -20,7 +20,7 @@ export function SlotWord({ words, className = '' }) {
     }
     const show = (word) => {
       el.replaceChildren(Object.assign(document.createElement('b'), { textContent: word }))
-      el.style.width = `${measure(word)}px`
+      el.style.width = `calc(${measure(word)}px + 0.18em)`
     }
     if (reduce) {
       show(last)
@@ -38,7 +38,7 @@ export function SlotWord({ words, className = '' }) {
         const dur = 220 + ((i / (words.length - 1)) ** 2) * 380
         const prev = el.lastElementChild
         const next = Object.assign(document.createElement('b'), { textContent: words[i] })
-        el.style.width = `${measure(words[i])}px`
+        el.style.width = `calc(${measure(words[i])}px + 0.18em)`
         el.appendChild(next)
         const ease = 'cubic-bezier(.2,.7,.2,1)'
         next.animate([{ transform: 'translateY(115%)' }, { transform: 'none' }], { duration: dur, easing: ease })

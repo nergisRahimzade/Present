@@ -6,7 +6,9 @@ so the page still renders. Turn the real API on with `VITE_USE_MOCK=false npm ru
 
 ## `POST /jobs`
 
-Request: `{ "urls": [str], "length_sec": 60 | 180, "audience": "judges" | "investors" }`
+Request: `{ "urls": [str], "length_sec": 60 | 180, "audience": "judges" | "investors", "tone": "formal" | "informal" }`
+
+`tone` is optional. Left out, investors get the formal voice and judges the informal one. The voice used is in `script.tone`.
 Response: `{ "job_id": str }` (required)
 
 ## `GET /jobs/{id}/events`
@@ -30,7 +32,6 @@ reports a failure; the website then marks that agent as failed.
 | `sources` | `{ [chunk_id]: { url, text } }` | source panel with the quote highlighted |
 | `rejected_evidence` | int | evidence-rejected counter |
 | `rejected_quotes` | `[{ claim_id, quote, match_score, outcome }]`, optional | counter detail |
-| `score_v1`, `score_v2` | float 0–1 or null | groundedness |
 | `audio_url`, `audio_duration_sec` | | audio player |
 | `audio_error` | str, optional | TTS failed message + browser-voice fallback |
 | `credits` | `[{ agent, creator, role }]` | credits panel |
