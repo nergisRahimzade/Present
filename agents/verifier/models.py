@@ -45,11 +45,22 @@ class Chunk(BaseModel):
 
 
 class CheckResult(BaseModel):
-    """One code check run on a judgment (job store: claims.checks[])."""
+    """One code check run on a judgment (job store: claims.checks[]).
 
-    name: str  # e.g. "quote"
-    passed: bool
+    The shape the website reads (docs/WEB_API.md). package, file and searched
+    are only set by the readme_vs_code check.
+    """
+
+    name: str  # "quote" | "number" | "readme_vs_code"
+    result: Literal["pass", "fail"]
     detail: str = ""
+    package: str | None = None  # the dependency that was looked for
+    file: str | None = None  # the dependency file it was found in
+    searched: list[str] | None = None  # the dependency files that were searched
+
+    @property
+    def passed(self) -> bool:
+        return self.result == "pass"
 
 
 class Judgment(BaseModel):

@@ -157,7 +157,7 @@ def _apply_quote_check(judgment: Judgment, evidence: Mapping[str, list[Chunk]]) 
     result = check_quote(judgment, evidence)
     checks = [
         *judgment.checks,
-        CheckResult(name="quote", passed=result.passed, detail=result.detail),
+        CheckResult(name="quote", result="pass" if result.passed else "fail", detail=result.detail),
     ]
     update: dict = {"checks": checks}
     if result.passed and result.source_text:
