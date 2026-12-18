@@ -1,0 +1,5 @@
+.env
+.env.*
+*.seed
+.venv/
+__pycache__/
