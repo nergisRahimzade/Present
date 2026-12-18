@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { AnglePanel } from '../components/AnglePanel'
-import { AudioCard, CreditsCard, ScoreCard } from '../components/Panels'
+import { Bow } from '../components/Bow'
+import { AudioCard, CreditsCard } from '../components/Panels'
 import { Shell } from '../components/Shell'
 import { ReadmeVsCodePanel, RejectedEvidencePanel } from '../components/VerifierPanels'
 import { VerdictBadge } from '../components/VerdictBadge'
@@ -17,10 +18,21 @@ const STATUS_STYLE = {
   stopped: 'text-mocha',
 }
 
+const isTerminal = (job) => job?.status === 'done' || job?.status === 'failed'
+
 export function ResultsPage() {
   const { id } = useParams()
-  const job = usePoll(() => getJob(id), 1000, (j) => j?.status === 'done' || j?.status === 'failed')
-  const events = usePoll(() => getEvents(id), 1000, () => ['done', 'failed'].includes(job.data?.status))
+  return <JobResults key={id} id={id} />
+}
+
+function JobResults({ id }) {
+  const loadJob = useCallback(() => getJob(id), [id])
+  const loadEvents = useCallback(() => getEvents(id), [id])
+  const job = usePoll(loadJob, 1000, isTerminal)
+  // Fetch the final events once more when the job completes or fails.
+  const finished = isTerminal(job.data)
+  const stopEvents = useCallback(() => finished, [finished])
+  const events = usePoll(loadEvents, 1000, stopEvents)
   const [openClaim, setOpenClaim] = useState(null)
 
   const j = job.data
@@ -28,7 +40,7 @@ export function ResultsPage() {
     return (
       <Shell>
         <div className="card mt-10 p-8">
-          <h1 className="font-display text-2xl">We couldn't reach the job store.</h1>
+          <h1 className="font-hand text-4xl font-semibold">We couldn't reach the job store.</h1>
           <p className="mt-2 text-roast">{job.error.message}</p>
           <Link to="/" className="mt-4 inline-block text-sage underline">Start over</Link>
         </div>
@@ -48,7 +60,7 @@ export function ResultsPage() {
             Gift {j.job_id} · {j.length_sec / 60} min · for {j.audience}
             {j.angle && ` · ${j.angle} angle`}
           </p>
-          <h1 className="mt-2 font-display text-4xl font-medium tracking-tight">
+          <h1 className="mt-2 font-hand text-6xl leading-none font-semibold">
             {{ done: 'Unwrapped.', failed: 'This gift didn\u2019t make it.' }[j.status] ?? 'Wrapping your pitch…'}
           </h1>
         </div>
@@ -113,6 +125,7 @@ export function ResultsPage() {
           {/* Script with verdict badges */}
           <section className="card pop-in p-6 pt-9 sm:p-8 sm:pt-10">
             <span className="ribbon-band" aria-hidden />
+            <Bow className="absolute -top-3 right-8 h-7 w-12" />
             <div className="flex items-baseline justify-between">
               <h2 className="label">Script {j.script && `v${j.script.version}`}</h2>
               <span className="label">{j.claims.length} claims checked</span>
@@ -145,7 +158,6 @@ export function ResultsPage() {
           {claim && <SourcePanel claim={claim} source={j.sources[claim.chunk_id]} onClose={() => setOpenClaim(null)} />}
 
           <AnglePanel vote={j.angle_vote} angle={j.angle} />
-          <ScoreCard v1={j.score_v1} v2={j.score_v2} claims={j.claims} />
           <div className="grid gap-6 md:grid-cols-2">
             <ReadmeVsCodePanel claims={j.claims} onOpen={setOpenClaim} />
             <RejectedEvidencePanel count={j.rejected_evidence} quotes={j.rejected_quotes} />

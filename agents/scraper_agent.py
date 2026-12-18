@@ -105,7 +105,8 @@ async def run_job(ctx: Context, req: JobRequest) -> None:
         chunks.extend(chunk(url, text, len(chunks)))
     await jobstore.put(job_id, "chunks", chunks)
     brief = await build_brief(chunks)
-    brief.update({"length_sec": req.length_sec, "audience": req.audience, "urls": req.urls})
+    brief.update({"length_sec": req.length_sec, "audience": req.audience, "urls": req.urls,
+                  "tone": req.tone})
     await jobstore.put(job_id, "brief", brief)
     await jobstore.event(job_id, NAME, f"Brief ready from {len(chunks)} chunks")
 

@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS claims (
     job_id TEXT NOT NULL, claim_id TEXT NOT NULL, version INTEGER NOT NULL, text TEXT NOT NULL,
     verdict TEXT, quote TEXT, chunk_id TEXT, reasoning TEXT,
     sentence_id TEXT, type TEXT, confidence REAL, checks TEXT,
+    entity TEXT, judge_verdict TEXT, url TEXT, conflict TEXT,
     PRIMARY KEY (job_id, claim_id, version)
 );
 CREATE TABLE IF NOT EXISTS reports (
@@ -69,6 +70,11 @@ MIGRATIONS = [
     ("claims", "type", "TEXT"),
     ("claims", "confidence", "REAL"),
     ("claims", "checks", "TEXT"),
+    # VERIFIER_SPEC §3.2: what the judge said, what code overrode, and source conflicts
+    ("claims", "entity", "TEXT"),
+    ("claims", "judge_verdict", "TEXT"),
+    ("claims", "url", "TEXT"),
+    ("claims", "conflict", "TEXT"),
 ]
 
 
@@ -201,7 +207,8 @@ def scripts(job_id: str) -> list[dict]:
 
 
 CLAIM_COLUMNS = ["job_id", "claim_id", "version", "text", "verdict", "quote", "chunk_id",
-                 "reasoning", "sentence_id", "type", "confidence", "checks"]
+                 "reasoning", "sentence_id", "type", "confidence", "checks",
+                 "entity", "judge_verdict", "url", "conflict"]
 
 
 def upsert_claims(job_id: str, items: list[dict]) -> None:
@@ -213,7 +220,9 @@ def upsert_claims(job_id: str, items: list[dict]) -> None:
             f"INSERT OR REPLACE INTO claims ({cols}) VALUES ({marks})",
             [(job_id, i["claim_id"], i["version"], i["text"], i.get("verdict"), i.get("quote"),
               i.get("chunk_id"), i.get("reasoning"), i.get("sentence_id"), i.get("type"),
-              i.get("confidence"), json.dumps(i.get("checks") or [])) for i in items],
+              i.get("confidence"), json.dumps(i.get("checks") or []), i.get("entity"),
+              i.get("judge_verdict"), i.get("url"),
+              json.dumps(i["conflict"]) if i.get("conflict") else None) for i in items],
         )
 
 
@@ -225,6 +234,7 @@ def claims(job_id: str) -> list[dict]:
     for r in rows:
         d = dict(r)
         d["checks"] = json.loads(d["checks"]) if d.get("checks") else []
+        d["conflict"] = json.loads(d["conflict"]) if d.get("conflict") else None
         out.append(d)
     return out
 

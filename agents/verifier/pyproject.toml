@@ -5,6 +5,9 @@ description = "Pitch Verifier: a Fetch.ai agent built with fetch-hackkit"
 requires-python = ">=3.11"
 dependencies = [
     "fetch-hackkit[mcp]>=0.2.0",
+    "model2vec>=0.13.0",
+    "numpy>=2.4.6",
+    "rank-bm25>=0.2.2",
     "rapidfuzz>=4.0.1",
 ]
 
@@ -17,7 +20,7 @@ package = false
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-pythonpath = ["."]                          # import verifier modules (extract, judge, ...)
+pythonpath = ["../.."]                      # repo root: import agents.verifier.*
 markers = ["live: calls the real ASI:One API (run with: uv run pytest -m live -s)"]
 addopts = "-m 'not live'"                   # live tests cost credits; opt in with -m live
 

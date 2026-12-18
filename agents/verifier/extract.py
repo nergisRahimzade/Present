@@ -1,97 +1,101 @@
-"""Layer 1: claim extraction.
+"""Layer 1: claim extraction (VERIFIER_SPEC §6).
 
-One LLM call with structured output splits each script sentence into atomic
-claims {claim_id, sentence_id, text, type}, typed numeric | tech | feature |
-qualitative.
-
-The LLM only proposes claims. Code assigns the claim ids and makes sure every
-sentence ends up with at least one claim, so no sentence escapes verification.
+One LLM call for all sentences being verified splits them into atomic, typed
+claims. Code then drops claims for unknown sentences, caps the script at
+MAX_CLAIMS (numeric, then tech, then feature, then qualitative), and assigns
+claim ids "v{version}-{sentence_id}-c{n}". A sentence may produce zero claims
+(pure rhetoric); it is then not scored.
 """
 
 from __future__ import annotations
 
-import re
-
 from pydantic import BaseModel
 
-from models import Claim, ClaimType, Sentence, StructuredLLM
+from .config import MAX_CLAIMS
+from .deps import normalize_entity
+from .models import Claim, ClaimType, JsonLLM, Sentence
 
-SYSTEM = """You split pitch-script sentences into atomic, checkable claims.
-
+SYSTEM = """You split pitch sentences into atomic, checkable claims.
 Rules:
-- An atomic claim states exactly one fact. Split compound sentences:
-  "Built with React and FastAPI" -> "Built with React" and "Built with FastAPI".
-- Keep the sentence's own wording. Never add facts, numbers or names that the
-  sentence does not contain.
-- Give each claim the sentence_id of the sentence it came from.
-- Type every claim:
-  - numeric: states a number, percentage, count, time or money ("90% accuracy")
-  - tech: names a language, framework, library, API or service ("built with React")
-  - feature: says what the product does or supports ("supports 3 languages")
-  - qualitative: opinion, framing or filler that no source could prove or disprove
-    ("judges will love it", "thank you")
-- If a claim fits both numeric and feature, use numeric.
-- Every sentence gets at least one claim. A sentence with nothing checkable
-  gets one qualitative claim with the sentence's text."""
+1. One fact per claim. "Built with React and FastAPI" is two claims.
+2. Make each claim self-contained: replace "it", "we", "our app" with the project name.
+3. Copy numbers, units and names exactly as written. Never round or reword a number.
+4. Skip pure rhetoric with no checkable fact (greetings, calls to action, "Imagine...").
+   A sentence may produce zero claims.
+5. type:
+   - numeric: contains a number or metric (if a claim has any number, it is numeric)
+   - tech: names a technology, library, framework, model, API or platform used to build the project
+   - feature: says the product does something
+   - qualitative: subjective description (fast, easy, secure)
+6. entity: for tech claims, the technology name in lowercase (e.g. "react", "fastapi"); otherwise null.
+7. sentence_id: copy the id in brackets before the sentence exactly (e.g. "S2", "c3").
+Return JSON only: {"claims": [{"sentence_id": str, "text": str, "type": str, "entity": str|null}]}"""
+
+TYPE_PRIORITY: list[ClaimType] = ["numeric", "tech", "feature", "qualitative"]
 
 
 class _ProposedClaim(BaseModel):
     sentence_id: str
     text: str
     type: ClaimType
+    entity: str | None = None
 
 
 class _ExtractionOutput(BaseModel):
     claims: list[_ProposedClaim]
 
 
-def _prompt(sentences: list[Sentence]) -> str:
+def prompt(sentences: list[Sentence], project_name: str | None = None) -> str:
     lines = "\n".join(f"[{s.sentence_id}] {s.text}" for s in sentences)
-    return f"Split these sentences into atomic claims:\n\n{lines}"
+    name = f"Project name: {project_name}\n\n" if project_name else ""
+    return f"{name}Split these sentences into atomic claims:\n\n{lines}"
 
 
-def _fallback_type(text: str) -> ClaimType:
-    """Type for a sentence the LLM skipped: numeric if it has a digit, else feature.
+def cap(proposed: list[_ProposedClaim], limit: int) -> list[_ProposedClaim]:
+    """Keep at most `limit` claims by type priority; kept claims stay in script order."""
+    if len(proposed) <= limit:
+        return proposed
+    ranked = sorted(range(len(proposed)), key=lambda i: TYPE_PRIORITY.index(proposed[i].type))
+    keep = set(ranked[:limit])  # sorted() is stable: script order within a type
+    return [p for i, p in enumerate(proposed) if i in keep]
 
-    feature, not qualitative, so a skipped sentence is still checked strictly.
-    """
-    return "numeric" if re.search(r"\d", text) else "feature"
 
-
-async def extract_claims(sentences: list[Sentence], llm: StructuredLLM) -> list[Claim]:
-    """Split sentences into typed claims, in script order.
-
-    Claim ids are "<sentence_id>-c<n>" (n starts at 1), so a claim id always
-    tells the Pitch agent which sentence to rewrite.
-    """
-    if not sentences:
+async def extract_claims(
+    sentences: list[Sentence],
+    llm: JsonLLM,
+    version: int = 1,
+    project_name: str | None = None,
+    max_claims: int = MAX_CLAIMS,
+) -> list[Claim]:
+    """Typed atomic claims, in script order. Raises the LLM's error."""
+    if not sentences or max_claims <= 0:
         return []
+    raw = await llm.complete_json(SYSTEM, prompt(sentences, project_name), _ExtractionOutput)
+    output = _ExtractionOutput.model_validate(raw)
 
-    output = await llm.structured(_prompt(sentences), _ExtractionOutput, system=SYSTEM)
-
-    by_sentence: dict[str, list[_ProposedClaim]] = {s.sentence_id: [] for s in sentences}
-    for proposed in output.claims:
-        text = proposed.text.strip()
-        # Drop claims for sentence ids we never sent, and empty claims.
-        if proposed.sentence_id in by_sentence and text:
-            by_sentence[proposed.sentence_id].append(proposed.model_copy(update={"text": text}))
+    order = {s.sentence_id: i for i, s in enumerate(sentences)}
+    if len(sentences) == 1:  # one sentence: a mangled id ("chat" -> "s1") can only mean it
+        only = sentences[0].sentence_id
+        output.claims = [p.model_copy(update={"sentence_id": only}) for p in output.claims]
+    proposed = [
+        p.model_copy(update={"text": p.text.strip()})
+        for p in output.claims
+        if p.sentence_id in order and p.text.strip()
+    ]
+    proposed.sort(key=lambda p: order[p.sentence_id])  # stable: reply order within a sentence
+    proposed = cap(proposed, max_claims)
 
     claims: list[Claim] = []
-    for sentence in sentences:
-        proposed_claims = by_sentence[sentence.sentence_id] or [
-            _ProposedClaim(
-                sentence_id=sentence.sentence_id,
-                text=sentence.text.strip(),
-                type=_fallback_type(sentence.text),
+    count: dict[str, int] = {}
+    for p in proposed:
+        n = count[p.sentence_id] = count.get(p.sentence_id, 0) + 1
+        claims.append(
+            Claim(
+                claim_id=f"v{version}-{p.sentence_id}-c{n}",
+                sentence_id=p.sentence_id,
+                text=p.text,
+                type=p.type,
+                entity=normalize_entity(p.entity) if p.type == "tech" else None,
             )
-        ]
-        for n, proposed in enumerate(proposed_claims, start=1):
-            claims.append(
-                Claim(
-                    claim_id=f"{sentence.sentence_id}-c{n}",
-                    sentence_id=sentence.sentence_id,
-                    text=proposed.text,
-                    type=proposed.type,
-                )
-            )
+        )
     return claims

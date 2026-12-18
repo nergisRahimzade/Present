@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 
+const neverStop = () => false
+
 /** Calls fetcher now and every `ms` until `stop(data)` is true. */
-export function usePoll(fetcher, ms = 1000, stop = () => false) {
+export function usePoll(fetcher, ms = 1000, stop = neverStop) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
 
@@ -25,8 +27,7 @@ export function usePoll(fetcher, ms = 1000, stop = () => false) {
       alive = false
       clearTimeout(timer)
     }
-    // fetcher/stop change every render; restart only when the interval changes.
-  }, [ms])
+  }, [fetcher, ms, stop])
 
   return { data, error }
 }

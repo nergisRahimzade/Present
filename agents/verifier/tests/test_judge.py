@@ -1,171 +1,123 @@
-"""Layer 3: LLM judge with a forced quote."""
-
-import json
+"""Layer 3: the judge, and the quote check's re-judge (spec §8.0-8.1)."""
 
 import pytest
-from fakes import CHUNKS, JUDGE_CLAIMS, FakeLLM, claim_ids_in, live_llm
+from agents.verifier.judge import (
+    REJUDGE_NOTE,
+    evidence_from_all_chunks,
+    judge_claims,
+    judge_with_quote_check,
+)
+from agents.verifier.llm import LLMError, LLMTimeout
+from agents.verifier.models import Claim
+from fake_llm import CHUNKS, FakeLLM, claim_ids_in, live_llm, tech
 
-from judge import BATCH_SIZE, evidence_from_all_chunks, judge_claims
-from models import Chunk, Claim
-
-EVIDENCE = evidence_from_all_chunks(JUDGE_CLAIMS, CHUNKS)
-
-# The verdicts a careful judge gives JUDGE_CLAIMS against CHUNKS.
-ANSWERS = {
-    "s1-c1": {
-        "verdict": "supported",
-        "quote": "The website is built with React and Vite.",
-        "chunk_id": "k1",
-        "reasoning": "The README names React.",
-    },
-    "s1-c2": {
-        "verdict": "supported",
-        "quote": "fastapi",
-        "chunk_id": "k3",
-        "reasoning": "fastapi is a dependency.",
-    },
-    "s2-c1": {
-        "verdict": "contradicted",
-        "quote": "In our tests it caught 72% of invented numbers.",
-        "chunk_id": "k2",
-        "reasoning": "The README says 72%, not 90%.",
-    },
-    "s3-c1": {
-        "verdict": "not_enough_info",
-        "quote": "something",
-        "chunk_id": "k1",
-        "reasoning": "No source mentions languages.",
-    },
-}
+CLAIMS = [
+    tech("v1-s1-c1", "Built with React", "react"),
+    Claim(claim_id="v1-s2-c1", sentence_id="s2", text="Catches 90% of numbers", type="numeric"),
+]
+EVIDENCE = {"v1-s1-c1": [CHUNKS[0]], "v1-s2-c1": [CHUNKS[1]]}
+GOOD = {
+    "v1-s1-c1": {"verdict": "supported", "quote": "The website is built with React and Vite.",
+                 "chunk_id": "k1"},
+    "v1-s2-c1": {"verdict": "contradicted",
+                 "quote": "In our tests it caught 72% of invented numbers.", "chunk_id": "k2"},
+}  # fmt: skip
 
 
-def answer(prompt: str) -> dict:
-    """A fake judge reply that answers every claim the prompt asks about."""
-    return {"judgments": [{"claim_id": cid, **ANSWERS[cid]} for cid in claim_ids_in(prompt)]}
-
-
-def many_claims(n: int) -> list[Claim]:
-    return [
-        Claim(claim_id=f"s{i}-c1", sentence_id=f"s{i}", text=f"Claim {i}", type="feature")
-        for i in range(n)
-    ]
-
-
-def enough_info_for_all(prompt: str) -> dict:
-    return {
-        "judgments": [
-            {"claim_id": cid, "verdict": "not_enough_info"} for cid in claim_ids_in(prompt)
-        ]
+def answer(table: dict):
+    return lambda prompt: {
+        "results": [{"claim_id": c, "reasoning": "r", **table[c]} for c in claim_ids_in(prompt)]
     }
 
 
-async def test_every_claim_gets_one_valid_judgment_in_order() -> None:
-    judgments = await judge_claims(JUDGE_CLAIMS, EVIDENCE, FakeLLM(answer))
-
-    assert [j.claim_id for j in judgments] == [c.claim_id for c in JUDGE_CLAIMS]
-    assert [j.verdict for j in judgments] == [
-        "supported",
-        "supported",
-        "contradicted",
-        "not_enough_info",
-    ]
-    # Valid JSON with the agreed fields, ready for the job store.
-    for j in judgments:
-        assert set(json.loads(j.model_dump_json())) == {
-            "claim_id",
-            "verdict",
-            "quote",
-            "chunk_id",
-            "reasoning",
-            "checks",
-        }
-
-
-async def test_not_enough_info_has_no_quote_or_chunk() -> None:
-    judgments = await judge_claims(JUDGE_CLAIMS, EVIDENCE, FakeLLM(answer))
-
-    assert (judgments[3].quote, judgments[3].chunk_id) == ("", None)
-
-
-async def test_claims_are_judged_in_batches_of_five() -> None:
-    claims = many_claims(12)
-    llm = FakeLLM(*[enough_info_for_all] * 3)
-    judgments = await judge_claims(claims, evidence_from_all_chunks(claims, CHUNKS), llm)
-
-    assert [len(claim_ids_in(p)) for p in llm.prompts] == [BATCH_SIZE, BATCH_SIZE, 2]
-    assert len(judgments) == 12
-
-
-async def test_prompt_shows_each_evidence_chunk_once_and_marks_it_as_data() -> None:
-    llm = FakeLLM(answer)
-    await judge_claims(JUDGE_CLAIMS, EVIDENCE, llm)
+async def test_each_claim_sees_only_its_own_evidence() -> None:
+    llm = FakeLLM(answer(GOOD))
+    await judge_claims(CLAIMS, EVIDENCE, llm)
 
     prompt = llm.prompts[0]
-    for chunk in CHUNKS:
-        assert prompt.count(f'<chunk id="{chunk.chunk_id}"') == 1
-        assert chunk.text in prompt
-    assert "evidence: k1, k2, k3" in prompt
+    react_block, numbers_block = prompt.split("### claim_id: v1-s2-c1")
+    assert 'id="k1"' in react_block and 'id="k2"' not in react_block
+    assert 'id="k2"' in numbers_block and 'id="k1"' not in numbers_block
+    assert f'url="{CHUNKS[0].url}"' in react_block
 
 
-async def test_prompt_only_shows_the_evidence_of_the_claims_in_the_batch() -> None:
-    other = Chunk(chunk_id="k9", url="https://example.com", text="Unrelated page.")
-    evidence = {"s1-c1": [CHUNKS[0]], "s1-c2": [other]}
-    llm = FakeLLM(answer)
-    await judge_claims(JUDGE_CLAIMS[:1], evidence, llm)
-
-    assert 'id="k1"' in llm.prompts[0]
-    assert 'id="k9"' not in llm.prompts[0]
-
-
-async def test_ignores_unknown_ids_and_keeps_the_first_answer() -> None:
-    reply = {
-        "judgments": [
-            {"claim_id": "s1-c1", "verdict": "supported", "quote": "React", "chunk_id": "k1"},
-            {"claim_id": "s1-c1", "verdict": "contradicted", "quote": "Vite", "chunk_id": "k1"},
-            {"claim_id": "made-up", "verdict": "supported", "quote": "x", "chunk_id": "k1"},
-        ]
-    }
-    judgments = await judge_claims(JUDGE_CLAIMS[:1], EVIDENCE, FakeLLM(reply))
-
-    assert [(j.claim_id, j.verdict) for j in judgments] == [("s1-c1", "supported")]
+async def test_judge_verdict_is_recorded_and_not_enough_info_has_no_quote() -> None:
+    table = {**GOOD, "v1-s1-c1": {"verdict": "not_enough_info", "quote": "x", "chunk_id": "k1"}}
+    [react, numbers] = await judge_claims(CLAIMS, EVIDENCE, FakeLLM(answer(table)))
+    assert (react.verdict, react.judge_verdict, react.quote, react.chunk_id) == (
+        "not_enough_info", "not_enough_info", "", None,
+    )  # fmt: skip
+    assert numbers.judge_verdict == "contradicted"
 
 
-async def test_missing_claims_are_asked_again_once() -> None:
-    first = {"judgments": [{"claim_id": "s1-c1", **ANSWERS["s1-c1"]}]}
-    llm = FakeLLM(first, answer)
-    judgments = await judge_claims(JUDGE_CLAIMS, EVIDENCE, llm)
+async def test_batches_of_five_run_concurrently() -> None:
+    claims = [Claim(claim_id=f"c{i}", sentence_id="s", text=f"t{i}", type="feature")
+              for i in range(12)]  # fmt: skip
+    nei = {"verdict": "not_enough_info"}
+    llm = FakeLLM(*[lambda p: {"results": [{"claim_id": c, **nei} for c in claim_ids_in(p)]}] * 3)
+    out = await judge_claims(claims, {}, llm)
 
-    assert claim_ids_in(llm.prompts[1]) == ["s1-c2", "s2-c1", "s3-c1"]
-    assert all(j.verdict != "unverifiable" for j in judgments)
-
-
-async def test_claim_still_missing_after_the_second_ask_is_unverifiable() -> None:
-    empty = {"judgments": []}
-    judgments = await judge_claims(JUDGE_CLAIMS[:1], EVIDENCE, FakeLLM(empty, empty))
-
-    assert judgments[0].verdict == "unverifiable"
-    assert judgments[0].quote == ""
+    assert sorted(len(claim_ids_in(p)) for p in llm.prompts) == [2, 5, 5]
+    assert [j.claim_id for j in out] == [c.claim_id for c in claims]
 
 
-async def test_llm_error_is_raised_not_hidden() -> None:
-    class BrokenLLM:
-        async def structured(self, *args, **kwargs):
-            raise TimeoutError("ASI:One timed out")
+async def test_missing_claim_is_asked_once_more_then_unverifiable() -> None:
+    only_first = {"results": [{"claim_id": "v1-s1-c1", **GOOD["v1-s1-c1"]}]}
+    llm = FakeLLM(only_first, {"results": []})
+    react, numbers = await judge_claims(CLAIMS, EVIDENCE, llm)
 
-    with pytest.raises(TimeoutError):
-        await judge_claims(JUDGE_CLAIMS, EVIDENCE, BrokenLLM())
+    assert claim_ids_in(llm.prompts[1]) == ["v1-s2-c1"]
+    assert react.verdict == "supported"
+    assert numbers.verdict == "unverifiable"
+    assert numbers.checks[0].name == "judge" and numbers.checks[0].status == "fail"
 
 
-async def test_no_claims_makes_no_llm_call() -> None:
-    llm = FakeLLM()
-    assert await judge_claims([], {}, llm) == []
-    assert llm.prompts == []
+async def test_failed_batch_becomes_unverifiable_with_an_error_event() -> None:
+    events: list[tuple[str, str]] = []
+
+    async def report(message: str, level: str) -> None:
+        events.append((level, message))
+
+    out = await judge_claims(CLAIMS, EVIDENCE, FakeLLM(LLMTimeout("slow")), report=report)
+    assert [j.verdict for j in out] == ["unverifiable", "unverifiable"]
+    assert events == [("error", "Judge timed out on 2 claim(s) — marked unverifiable")]
+
+    out = await judge_claims(CLAIMS, EVIDENCE, FakeLLM(LLMError("invalid JSON")))
+    assert {j.verdict for j in out} == {"unverifiable"}
+
+
+async def test_bad_quote_is_rejudged_alone_and_accepted() -> None:
+    bad = {**GOOD, "v1-s1-c1": {**GOOD["v1-s1-c1"], "quote": "Built entirely with Angular."}}
+    llm = FakeLLM(answer(bad), answer(GOOD))
+    react, numbers = await judge_with_quote_check(CLAIMS, EVIDENCE, llm)
+
+    assert claim_ids_in(llm.prompts[1]) == ["v1-s1-c1"]  # alone
+    assert llm.prompts[1].startswith(REJUDGE_NOTE)
+    assert react.verdict == "supported"
+    assert [(c.name, c.status) for c in react.checks] == [("quote", "fail"), ("quote", "pass")]
+    assert [c.status for c in numbers.checks] == ["pass"]
+
+
+async def test_second_bad_quote_makes_the_claim_unverifiable() -> None:
+    bad = {**GOOD, "v1-s1-c1": {**GOOD["v1-s1-c1"], "chunk_id": "k2"}}  # chunk not its evidence
+    react, _ = await judge_with_quote_check(CLAIMS, EVIDENCE, FakeLLM(answer(bad), answer(bad)))
+
+    assert (react.verdict, react.quote) == ("unverifiable", "")
+    assert [c.status for c in react.checks] == ["fail", "fail"]
+    assert react.judge_verdict == "supported"
+
+
+async def test_passing_quote_is_replaced_by_the_source_text() -> None:
+    sloppy = {**GOOD, "v1-s1-c1": {**GOOD["v1-s1-c1"], "quote": "the website is  built with react"}}
+    react, _ = await judge_with_quote_check(CLAIMS, EVIDENCE, FakeLLM(answer(sloppy)))
+    assert react.quote == "The website is built with React"
 
 
 @pytest.mark.live
-async def test_live_asi1_judges_the_sample_claims() -> None:
-    judgments = await judge_claims(JUDGE_CLAIMS, EVIDENCE, live_llm())
-
-    assert [j.claim_id for j in judgments] == [c.claim_id for c in JUDGE_CLAIMS]
-    for j in judgments:
-        print(f"{j.claim_id:6} {j.verdict:16} {j.chunk_id}: {j.quote!r}\n       {j.reasoning}")
+async def test_live_judge() -> None:
+    evidence = evidence_from_all_chunks(CLAIMS, CHUNKS)
+    out = await judge_with_quote_check(CLAIMS, evidence, live_llm())
+    for j in out:
+        print(j.claim_id, j.verdict, repr(j.quote))
+    assert out[0].verdict == "supported"
+    assert out[1].verdict == "contradicted"

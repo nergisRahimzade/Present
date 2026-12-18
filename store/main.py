@@ -16,6 +16,7 @@ Run: uvicorn store.main:app --port 8000   (from the repo root)
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import os
 import re
@@ -25,13 +26,24 @@ from datetime import datetime, timezone
 from typing import Literal
 
 import httpx
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from shared.config import AUDIO_DIR, ROOT, scraper_rest_url
 from store import db
+
+# Internal write routes (everything agents POST) need this token when it is set.
+# The website only creates jobs (POST /jobs) and reads, which stay open.
+JOBSTORE_TOKEN = os.getenv("JOBSTORE_TOKEN", "").strip()
+
+
+def require_token(x_jobstore_token: str | None = Header(default=None)) -> None:
+    if JOBSTORE_TOKEN and not hmac.compare_digest(x_jobstore_token or "", JOBSTORE_TOKEN):
+        raise HTTPException(401, "missing or wrong X-Jobstore-Token")
+
 
 app = FastAPI(title="Present job store")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
@@ -44,6 +56,8 @@ class NewJob(BaseModel):
     urls: list[str] = Field(min_length=1, max_length=3)
     length_sec: Literal[60, 180] = 60
     audience: Literal["judges", "investors"] = "judges"
+    # "formal" | "informal" | "custom:<who to sound like>"; None: picked from the audience
+    tone: str | None = Field(default=None, max_length=140)
 
 
 class StatusIn(BaseModel):
@@ -81,7 +95,7 @@ async def _send_to_scraper(job_id: str, body: dict) -> None:
 STAGE_TIMEOUT_SEC = float(os.getenv("STAGE_TIMEOUT_SEC", "300"))
 WATCHDOG_INTERVAL_SEC = float(os.getenv("WATCHDOG_INTERVAL_SEC", "10"))
 STAGE_OWNER = {"created": "scraper", "scraping": "scraper", "writing": "pitch", "fixing": "pitch",
-               "verifying": "verifier", "tts": "tts"}
+               "verifying": "verifier", "verified": "tts", "tts": "tts"}
 
 
 def fail_stale_jobs(now: float | None = None) -> list[str]:
@@ -113,9 +127,22 @@ async def _start_watchdog():
     app.state.watchdog = asyncio.create_task(_watchdog())
 
 
+HEALTH_AGENTS = [a for a in os.getenv("HEALTH_AGENTS", "").split(",") if a]
+
+
 @app.get("/health")
-def health():
-    return {"ok": True}
+async def health():
+    """ok only if every agent in HEALTH_AGENTS passes the uAgents readiness probe
+    for its own address (503 otherwise). Any other answer, a 503 included, is "down".
+    Set by scripts/run_server.py; empty means only the store itself is checked."""
+    from shared.readiness import agent_ready_async
+
+    agents = {}
+    async with httpx.AsyncClient(timeout=2) as client:
+        for a in HEALTH_AGENTS:
+            agents[a] = "ready" if await agent_ready_async(client, a) else "down"
+    ok = all(v == "ready" for v in agents.values())
+    return JSONResponse({"ok": ok, "agents": agents}, status_code=200 if ok else 503)
 
 
 @app.post("/jobs")
@@ -124,14 +151,14 @@ async def create_job(job: NewJob, background: BackgroundTasks):
     db.create_job(job_id, job.urls, job.length_sec, job.audience)
     db.add_event(job_id, "store", "Job created")
     body = {"job_id": job_id, "urls": job.urls, "length_sec": job.length_sec,
-            "audience": job.audience}
+            "audience": job.audience, "tone": job.tone or ""}
     background.add_task(_send_to_scraper, job_id, body)
     return {"job_id": job_id}
 
 
 PIPELINE = ["scraper", "pitch", "verifier", "tts"]
 STEP_AGENT = {"created": None, "scraping": "scraper", "writing": "pitch", "fixing": "pitch",
-              "verifying": "verifier", "tts": "tts"}
+              "verifying": "verifier", "verified": "tts", "tts": "tts"}
 CREDITS_FILE = ROOT / "credits.json"
 
 
@@ -197,6 +224,17 @@ def _current_claims(rows: list[dict], script: dict | None) -> list[dict]:
     return sorted(out, key=lambda c: (c["sentence_id"], c["claim_id"]))
 
 
+def _rejected_evidence(claims: list[dict]) -> int:
+    """Quotes the verifier's quote check rejected (first attempts that later passed
+    count too). Claims without checks (the keyless verifier) count if unverifiable."""
+    return sum(
+        sum(k.get("name") == "quote" and k.get("status", k.get("result")) == "fail"
+            for k in c.get("checks") or [])
+        or (not c.get("checks") and c["verdict"] == "unverifiable")
+        for c in claims
+    )
+
+
 @app.get("/jobs/{job_id}")
 def get_job(job_id: str, request: Request):
     """Everything the results page needs, in one response.
@@ -231,7 +269,7 @@ def get_job(job_id: str, request: Request):
         "script": script,
         "claims": claims,
         "sources": sources,
-        "rejected_evidence": sum(c["verdict"] == "unverifiable" for c in claims),
+        "rejected_evidence": _rejected_evidence(claims),
         "score_v1": score_v1,
         "score_v2": score_v2,
         "score_before": score_v1,
@@ -246,14 +284,14 @@ def get_job(job_id: str, request: Request):
     }
 
 
-@app.post("/jobs/{job_id}/status")
+@app.post("/jobs/{job_id}/status", dependencies=[Depends(require_token)])
 def set_status(job_id: str, body: StatusIn):
     _require(job_id)
     changed = db.set_status(job_id, body.status, body.error)
     return {"ok": True, "changed": changed}
 
 
-@app.post("/jobs/{job_id}/angle")
+@app.post("/jobs/{job_id}/angle", dependencies=[Depends(require_token)])
 def set_angle(job_id: str, body: dict):
     _require(job_id)
     db.set_angle(job_id, str(body["angle"]))
@@ -268,7 +306,7 @@ def get_events(job_id: str, after: int = 0):
             for e in db.events(job_id, after)]
 
 
-@app.post("/jobs/{job_id}/events")
+@app.post("/jobs/{job_id}/events", dependencies=[Depends(require_token)])
 def add_event(job_id: str, body: EventIn):
     _require(job_id)
     db.add_event(job_id, body.agent, body.message, body.level)
@@ -281,7 +319,7 @@ def get_brief(job_id: str):
     return db.brief(job_id)
 
 
-@app.post("/jobs/{job_id}/brief")
+@app.post("/jobs/{job_id}/brief", dependencies=[Depends(require_token)])
 def set_brief(job_id: str, body: dict):
     _require(job_id)
     db.set_brief(job_id, body)
@@ -294,7 +332,7 @@ def get_chunks(job_id: str):
     return db.chunks(job_id)
 
 
-@app.post("/jobs/{job_id}/chunks")
+@app.post("/jobs/{job_id}/chunks", dependencies=[Depends(require_token)])
 def set_chunks(job_id: str, body: list[dict]):
     _require(job_id)
     db.set_chunks(job_id, body)
@@ -307,7 +345,7 @@ def get_scripts(job_id: str):
     return db.scripts(job_id)
 
 
-@app.post("/jobs/{job_id}/scripts")
+@app.post("/jobs/{job_id}/scripts", dependencies=[Depends(require_token)])
 def set_script(job_id: str, body: dict):
     """body: {"version": 1, "sentences": [{"claim_id": "c1", "text": "..."}], ...}"""
     _require(job_id)
@@ -322,7 +360,7 @@ def get_claims(job_id: str):
     return db.claims(job_id)
 
 
-@app.post("/jobs/{job_id}/claims")
+@app.post("/jobs/{job_id}/claims", dependencies=[Depends(require_token)])
 def set_claims(job_id: str, body: list[dict]):
     _require(job_id)
     db.upsert_claims(job_id, body)
@@ -335,7 +373,7 @@ def get_reports(job_id: str):
     return db.reports(job_id)
 
 
-@app.post("/jobs/{job_id}/reports")
+@app.post("/jobs/{job_id}/reports", dependencies=[Depends(require_token)])
 def set_report(job_id: str, body: dict):
     _require(job_id)
     version = int(body.pop("version"))
@@ -349,7 +387,7 @@ def get_outputs(job_id: str):
     return db.outputs(job_id)
 
 
-@app.post("/jobs/{job_id}/outputs")
+@app.post("/jobs/{job_id}/outputs", dependencies=[Depends(require_token)])
 def set_output(job_id: str, body: dict):
     """body: {"kind": "audio_url", "value": "/audio/abc.wav"}"""
     _require(job_id)

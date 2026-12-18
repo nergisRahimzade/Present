@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import traceback
 
 import httpx
@@ -9,8 +10,13 @@ import httpx
 from shared.config import JOBSTORE_URL
 
 
+def _headers() -> dict:
+    token = os.getenv("JOBSTORE_TOKEN", "").strip()
+    return {"X-Jobstore-Token": token} if token else {}
+
+
 async def _req(method: str, path: str, json=None):
-    async with httpx.AsyncClient(timeout=30) as client:
+    async with httpx.AsyncClient(timeout=30, headers=_headers()) as client:
         resp = await client.request(method, f"{JOBSTORE_URL}{path}", json=json)
         resp.raise_for_status()
         return resp.json()

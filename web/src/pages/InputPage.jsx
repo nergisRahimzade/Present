@@ -60,9 +60,9 @@ export function InputPage() {
       <div className="grid items-start gap-12 pt-6 lg:grid-cols-[1.1fr_1fr] lg:pt-16">
         <section className="pop-in">
           <p className="label">Verified pitch workshop</p>
-          <h1 className="mt-4 font-display text-5xl leading-[1.05] font-medium tracking-tight sm:text-6xl">
+          <h1 className="mt-4 font-hand text-6xl leading-[0.98] font-semibold sm:text-7xl">
             A pitch where every claim is{' '}
-            <SlotWord words={HERO_WORDS} className="text-wine italic" />.
+            <SlotWord words={HERO_WORDS} className="text-wine" />.
           </h1>
           <p className="mt-6 max-w-md text-lg leading-relaxed text-roast">
             Paste your links. Our agents write the pitch, then check each sentence against your
@@ -80,7 +80,7 @@ export function InputPage() {
 
         <form onSubmit={submit} noValidate className="card pop-in pb-9">
           <div className="flex items-baseline justify-between border-b border-dashed border-crema px-7 py-5">
-            <h2 className="font-display text-2xl font-medium">Your gift</h2>
+            <h2 className="font-hand text-4xl leading-none font-semibold">Your gift</h2>
             <span className="label">gift tag</span>
           </div>
 

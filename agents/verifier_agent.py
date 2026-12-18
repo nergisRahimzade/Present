@@ -1,14 +1,15 @@
-"""Verifier pipeline agent (integration skeleton).
+"""Verifier pipeline agent (uAgents wiring only; the logic is in agents/verifier/).
 
-DraftReady v1 -> verify every sentence -> FixRequest (failed ids) or Verified
-DraftReady v2 -> verify only rewritten sentences -> Verified (no second fix)
+DraftReady v1 -> verify every sentence -> FixRequest(failed claim ids) or Verified
+DraftReady v2 -> verify only sentences whose text changed -> Verified (never a 2nd fix)
 
-`verify_claims` is a placeholder: word-overlap retrieval plus an optional
-ASI:One judge with a quote check. Swap in the real layers from
-agents/verifier/{extract,retrieve,judge,checks,score}.py as they land.
+With an LLM key, agents/verifier/pipeline.py runs the five layers (see
+docs/VERIFIER_AUDIT.md and VERIFIER_SPEC). Without a key, the rule-based
+placeholder below runs instead (one claim per sentence), so the keyless smoke
+test still passes.
 
 Run from the repo root:  python -m agents.verifier_agent
-Coby's ASI:One chat agent lives separately in agents/verifier/agent.py.
+Coby's ASI:One chat template lives separately in agents/verifier/agent.py.
 """
 
 from __future__ import annotations
@@ -18,18 +19,60 @@ import re
 from rapidfuzz import fuzz
 from uagents import Context
 
+from agents.verifier import llm as verifier_llm
+from agents.verifier import pipeline
+from agents.verifier.models import Sentence
+from agents.verifier.standalone import fetch_sources, verify_request
+from agents.verifier.standalone_messages import ClaimResult, VerifyRequest, VerifyResponse
+from agents.verifier.score import groundedness
+from agents.verifier.store import JobStore, fetch_dependency_files
+from agents.verifier.verify import verify_sentences
 from shared import jobstore, llm
 from shared.bought import BoughtChat
-from shared.chat_entry import verify_reply
+from shared.chat_entry import BADGE, HELP_VERIFIER, verify_reply
 from shared.config import make_agent
 from shared.messages import DraftReady, FixRequest, Verified
+from shared.sources import find_urls
 
 agent = make_agent("verifier")
 NAME = "verifier"
 
 
 async def _verify_chat(ctx: Context, sender: str, text: str) -> str:
+    """What marketplace buyers get: a claim + source links -> verdicts with quotes."""
+    if verifier_llm.available():
+        return await verify_chat_layers(text)
     return await verify_reply(text, verify_one)
+
+
+async def verify_chat_layers(text: str) -> str:
+    """The five layers on a chat message. The claim may be split into several claims."""
+    urls = find_urls(text)[:3]
+    claim = " ".join(re.sub(r"https?://\S+", " ", text).split())
+    if not urls or len(claim) < 8:
+        return HELP_VERIFIER
+    chunks, skipped = await fetch_sources(urls)
+    if not chunks:
+        return "I couldn't read any of those links, so I can't check the claim."
+
+    results = await verify_sentences(
+        [Sentence(sentence_id="c1", text=claim)],
+        chunks,
+        verifier_llm.default_client(),
+        embed=verifier_llm.embed,
+    )
+    out = [f"Checked against {len(urls) - len(skipped)} source(s), groundedness "
+           f"{groundedness(results):.0%}:"]
+    for r in results:
+        out += ["", f"{BADGE.get(r.verdict, '?')} **{r.verdict.replace('_', ' ')}**: {r.text}"]
+        if r.quote:
+            out.append(f"> {r.quote}")
+        if r.url:
+            out.append(f"Source: {r.url}")
+        out.append(f"Why: {r.reasoning} (confidence {r.confidence:.0%})")
+    if skipped:
+        out += ["", f"(Couldn't read: {', '.join(skipped)})"]
+    return "\n".join(out)
 
 
 chat = BoughtChat(agent, on_user=_verify_chat)
@@ -98,7 +141,8 @@ async def verify_one(claim_id: str, text: str, version: int, chunks: list[dict])
     return {**result, "verdict": verdict, "quote": quote, "reasoning": why}
 
 
-async def verify(job_id: str, version: int) -> tuple[list[str], float]:
+async def verify_rule_based(job_id: str, version: int) -> tuple[list[str], float]:
+    """Keyless placeholder: one claim per sentence, word-overlap verdicts."""
     await jobstore.status(job_id, "verifying")
     scripts = await jobstore.get(job_id, "scripts")
     script = next(s for s in scripts if s["version"] == version)
@@ -124,16 +168,54 @@ async def verify(job_id: str, version: int) -> tuple[list[str], float]:
 
 @agent.on_message(model=DraftReady)
 async def on_draft(ctx: Context, sender: str, msg: DraftReady):
+    async def send_fix(failed: list[str]) -> None:
+        await jobstore.send_next(ctx, "pitch", FixRequest(job_id=msg.job_id, failed_claim_ids=failed))
+
+    async def send_verified(score: float) -> None:
+        await jobstore.send_next(ctx, "tts", Verified(job_id=msg.job_id, score=score))
+
     try:
-        failed, score = await verify(msg.job_id, msg.version)
+        if verifier_llm.available():
+            outcome = await pipeline.handle_draft(
+                JobStore(msg.job_id, NAME), msg.version, verifier_llm.default_client(),
+                send_fix, send_verified, embed=verifier_llm.embed,
+                fetch_deps=fetch_dependency_files,
+            )
+            if outcome.action == "duplicate":
+                ctx.logger.info(f"duplicate DraftReady {msg.job_id} v{msg.version} ignored")
+            return
+        if (msg.job_id, msg.version) in _seen:  # keyless path: same duplicate rule
+            return
+        _seen.add((msg.job_id, msg.version))
+        failed, score = await verify_rule_based(msg.job_id, msg.version)
         if failed and msg.version == 1:
-            await jobstore.send_next(ctx, "pitch",
-                           FixRequest(job_id=msg.job_id, failed_claim_ids=failed))
+            await jobstore.status(msg.job_id, "fixing")
+            await send_fix(failed)
         else:
-            await jobstore.send_next(ctx, "tts", Verified(job_id=msg.job_id, score=score))
-    except Exception as exc:
+            await jobstore.status(msg.job_id, "verified")
+            await send_verified(score)
+    except Exception as exc:  # store unreachable, script missing, next agent unreachable
         ctx.logger.exception("verify failed")
         await jobstore.fail(msg.job_id, NAME, exc)
+
+
+_seen: set[tuple[str, int]] = set()
+
+
+@agent.on_message(model=VerifyRequest, replies={VerifyResponse})
+async def on_verify_request(ctx: Context, sender: str, msg: VerifyRequest):
+    """Standalone mode (VERIFIER_SPEC §14): claims + links in, verdicts with quotes out."""
+    if not verifier_llm.available():
+        await ctx.send(sender, VerifyResponse(results=[], error="the verifier has no LLM key"))
+        return
+    try:
+        results, error = await verify_request(
+            msg.claims, msg.urls, verifier_llm.default_client(), embed=verifier_llm.embed
+        )
+    except Exception as exc:  # never leave the caller waiting
+        ctx.logger.exception("standalone verify failed")
+        results, error = [], f"{type(exc).__name__}: {exc}"
+    await ctx.send(sender, VerifyResponse(results=[ClaimResult(**r) for r in results], error=error))
 
 
 if __name__ == "__main__":
