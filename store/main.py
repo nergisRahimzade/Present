@@ -56,7 +56,8 @@ class NewJob(BaseModel):
     urls: list[str] = Field(min_length=1, max_length=3)
     length_sec: Literal[60, 180] = 60
     audience: Literal["judges", "investors"] = "judges"
-    tone: Literal["formal", "informal"] | None = None  # None: picked from the audience
+    # "formal" | "informal" | "custom:<who to sound like>"; None: picked from the audience
+    tone: str | None = Field(default=None, max_length=140)
 
 
 class StatusIn(BaseModel):

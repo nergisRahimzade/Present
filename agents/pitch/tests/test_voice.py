@@ -41,3 +41,24 @@ def test_stub_script_changes_with_tone() -> None:
     }
     assert "It is built with Python." in pc.stub_script(brief, "formal")
     assert "Under the hood it's Python." in pc.stub_script(brief, "informal")
+
+
+def test_custom_voice_from_free_text() -> None:
+    t = pc.detect_tone("I want to speak with the tone of a 20 year old researcher")
+    assert t == "custom:a 20 year old researcher"
+    assert pc.detect_tone("make it sound like a sports commentator for investors") == (
+        "custom:a sports commentator"
+    )
+    assert pc.resolve_tone(t, "investors") == t
+    v = pc.voice(t)
+    assert "20 year old researcher" in v["guide"] and v["label"].startswith("Custom")
+    assert "20 year old researcher" in pc.style_prompt(t)
+
+
+def test_americanize_spelling() -> None:
+    s = "An enrolment contract there. Colours and Organised teams analyse the programme."
+    assert pc.americanize(s) == (
+        "An enrollment contract there. Colors and Organized teams analyze the program."
+    )
+    assert pc.americanize("Emphasis stays.") == "Emphasis stays."
+    assert "American English" in pc.style_prompt("informal")
