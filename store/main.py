@@ -56,6 +56,7 @@ class NewJob(BaseModel):
     urls: list[str] = Field(min_length=1, max_length=3)
     length_sec: Literal[60, 180] = 60
     audience: Literal["judges", "investors"] = "judges"
+    tone: Literal["formal", "informal"] | None = None  # None: picked from the audience
 
 
 class StatusIn(BaseModel):
@@ -149,7 +150,7 @@ async def create_job(job: NewJob, background: BackgroundTasks):
     db.create_job(job_id, job.urls, job.length_sec, job.audience)
     db.add_event(job_id, "store", "Job created")
     body = {"job_id": job_id, "urls": job.urls, "length_sec": job.length_sec,
-            "audience": job.audience}
+            "audience": job.audience, "tone": job.tone or ""}
     background.add_task(_send_to_scraper, job_id, body)
     return {"job_id": job_id}
 

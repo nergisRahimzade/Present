@@ -3,7 +3,7 @@ name = "pitch"
 version = "0.1.0"
 description = "Pitch: a Fetch.ai agent built with fetch-hackkit"
 requires-python = ">=3.11"
-dependencies = ["fetch-hackkit[mcp]>=0.2.0"]
+dependencies = ["fetch-hackkit[mcp]>=0.2.0", "python-dotenv", "trafilatura"]
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.8"]

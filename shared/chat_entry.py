@@ -31,13 +31,17 @@ HELP_VERIFIER = (
 )
 
 
-async def pipeline_reply(ctx, sender: str, text: str) -> str:
+async def pipeline_reply(ctx, sender: str, text: str, tone: str | None = None) -> str:
     urls = find_urls(text)[:3]
     if not urls:
         return HELP_PIPELINE
     low = text.lower()
     body = {"urls": urls, "audience": "investors" if "investor" in low else "judges",
             "length_sec": 180 if re.search(r"\b3\s*-?\s*min", low) else 60}
+    tone = tone or ("informal" if re.search(r"\b(informal|casual)\b", low)
+                    else "formal" if re.search(r"\bformal\b", low) else None)
+    if tone:
+        body["tone"] = tone
     async with httpx.AsyncClient(timeout=30) as client:
         r = await client.post(f"{JOBSTORE_URL}/jobs", json=body)
         r.raise_for_status()
@@ -55,7 +59,8 @@ async def pipeline_reply(ctx, sender: str, text: str) -> str:
     lines = [f"{BADGE.get(verdict.get(s['claim_id']), '?')} {s['text']}"
              for s in job["script"]["sentences"]]
     score = job["score_v2"] if job["score_v2"] is not None else job["score_v1"]
-    out = [f"**Verified pitch** ({body['length_sec']} s, for {body['audience']}), "
+    voice = f", {tone} voice" if tone else ""
+    out = [f"**Verified pitch** ({body['length_sec']} s, for {body['audience']}{voice}), "
            f"groundedness {score:.0%}", "", *lines]
     if job["score_v2"] is not None:
         out += ["", f"Before the fix pass: {job['score_v1']:.0%}"]

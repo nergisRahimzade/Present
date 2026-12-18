@@ -1,0 +1,43 @@
+"""Voice selection and the writer's guardrails (no network, no LLM)."""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
+import pitchcraft as pc
+
+
+def test_detect_tone() -> None:
+    assert pc.detect_tone("make it informal please") == "informal"
+    assert pc.detect_tone("keep it casual") == "informal"
+    assert pc.detect_tone("Formal, for the board") == "formal"
+    assert pc.detect_tone("pitch https://github.com/a/b") is None
+
+
+def test_resolve_tone_defaults_by_audience() -> None:
+    assert pc.resolve_tone(None, "investors") == "formal"
+    assert pc.resolve_tone("", "judges") == "informal"
+    assert pc.resolve_tone("formal", "judges") == "formal"
+
+
+def test_style_prompt_carries_voice_and_rules() -> None:
+    p = pc.style_prompt("formal", "investors", "market")
+    assert "no contractions" in p and "investors" in p and "market" in p
+    assert "seamless" in p  # banned list is spelled out
+
+
+def test_banned_hits() -> None:
+    assert pc.banned_hits(["We built a seamless flow."]) == ["seamless"]
+    assert pc.banned_hits(["We built a fast flow."]) == []
+
+
+def test_stub_script_changes_with_tone() -> None:
+    brief = {
+        "name": {"value": "Present"},
+        "features": [{"value": "checks every claim"}],
+        "tech": [{"value": "Python"}],
+    }
+    assert "It is built with Python." in pc.stub_script(brief, "formal")
+    assert "Under the hood it's Python." in pc.stub_script(brief, "informal")

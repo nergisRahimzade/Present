@@ -1,0 +1,228 @@
+"""Pitch voice and writer, shared by Coby's chat agent (agents/pitch/agent.py)
+and the pipeline agent (agents/pitch_agent.py).
+
+Two voices, both written for the ear and both held to the sources:
+
+- formal   "keynote": complete sentences, no contractions, measured confidence.
+- informal "demo day": contractions, "you" and "we", one relatable moment.
+
+Creativity is allowed in framing (the hook, rhythm, one image) and never in
+facts: every sentence must still be backed by the brief or the sources, because
+the verifier checks each one.
+
+Needs the repo root on sys.path (for `shared`).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+from shared import llm
+
+TONES = ("formal", "informal")
+ANGLES = ("technical", "impact", "market")
+MAX_SENTENCES = {60: 8, 180: 20}
+
+VOICE = {
+    "formal": {
+        "label": "Formal (keynote)",
+        "temperature": 0.4,
+        "guide": (
+            "Voice: a polished keynote. Complete sentences, no contractions, no slang, "
+            "no exclamation marks. Confident and measured: precise verbs, plain nouns. "
+            "Open with one crisp sentence that frames the problem. Then the solution, "
+            "then proof from what was built, then a clear closing line. "
+            "'We' is fine; avoid 'you guys', jokes and rhetorical questions."
+        ),
+    },
+    "informal": {
+        "label": "Informal (demo day)",
+        "temperature": 0.8,
+        "guide": (
+            "Voice: talking to someone at a demo table. Use contractions and speak to "
+            "'you' and 'we'. Open with a short, relatable moment drawn from the problem "
+            "in the sources. Mix short punchy sentences with longer ones. At most one "
+            "light touch of humour or wordplay, at most one exclamation mark, no emojis, "
+            "no slang that will date."
+        ),
+    },
+}
+
+SHARED_RULES = (
+    "Write for the ear: this will be spoken aloud. Vary sentence length. "
+    "Use at most one metaphor. End on a line someone could quote. "
+    "Each sentence makes one claim, and every claim must be supported by the brief "
+    "or sources: never invent numbers, users, customers, awards or partners. "
+    "Avoid these words and phrases: {banned}."
+)
+
+AUDIENCE = {
+    "judges": "Audience: hackathon judges. Lead with what was actually built and why it "
+    "is clever; show the working parts.",
+    "investors": "Audience: investors. Lead with the problem and who has it, then why this "
+    "solution wins. Mention traction or market size only if the sources state it.",
+}
+
+# Words that make a pitch sound generated. Kept short so the model can obey it.
+BANNED = [
+    "revolutionize",
+    "revolutionary",
+    "game-changer",
+    "game changer",
+    "seamless",
+    "seamlessly",
+    "leverage",
+    "cutting-edge",
+    "unlock",
+    "empower",
+    "synergy",
+    "next-generation",
+    "in today's fast-paced world",
+    "look no further",
+    "delve",
+]
+
+_INFORMAL_RE = re.compile(
+    r"\b(informal|casual|relaxed|chill|friendly|conversational)\b", re.IGNORECASE
+)
+_FORMAL_RE = re.compile(r"\b(formal|professional|keynote|serious|corporate)\b", re.IGNORECASE)
+
+
+def detect_tone(text: str) -> str | None:
+    """'formal' / 'informal' if the text asks for one, else None. Informal wins ties
+    because 'informal' contains 'formal'."""
+    if _INFORMAL_RE.search(text or ""):
+        return "informal"
+    if _FORMAL_RE.search(text or ""):
+        return "formal"
+    return None
+
+
+def resolve_tone(tone: str | None, audience: str = "judges") -> str:
+    """An explicit tone wins; otherwise investors get formal and judges informal."""
+    tone = (tone or "").strip().lower()
+    if tone in TONES:
+        return tone
+    return "formal" if audience == "investors" else "informal"
+
+
+def style_prompt(tone: str, audience: str = "judges", angle: str | None = None) -> str:
+    parts = [
+        VOICE[tone]["guide"],
+        AUDIENCE.get(audience, AUDIENCE["judges"]),
+        SHARED_RULES.format(banned=", ".join(BANNED)),
+    ]
+    if angle:
+        parts.append(f"Angle: {angle}.")
+    return "\n".join(parts)
+
+
+def banned_hits(sentences: list[str]) -> list[str]:
+    text = " ".join(sentences).lower()
+    return [w for w in BANNED if w in text]
+
+
+async def _sentences(prompt: str, tone: str) -> list[str]:
+    data = await llm.chat_json(
+        [{"role": "user", "content": prompt}], temperature=VOICE[tone]["temperature"]
+    )
+    return [s.strip() for s in data.get("sentences", []) if isinstance(s, str) and s.strip()]
+
+
+async def _write(prompt: str, tone: str, n: int) -> list[str]:
+    """One draft; if it used a banned phrase, one retry that names it."""
+    sentences = (await _sentences(prompt, tone))[:n]
+    hits = banned_hits(sentences)
+    if hits and sentences:
+        retry = (
+            f"{prompt}\n\nYour previous draft used {', '.join(hits)}. "
+            f"Rewrite it without those words, same facts:\n{json.dumps(sentences)}"
+        )
+        sentences = (await _sentences(retry, tone))[:n] or sentences
+    return sentences
+
+
+# --------------------------------------------------------------------------- #
+# Pipeline: brief + chunks -> one claim per sentence
+# --------------------------------------------------------------------------- #
+
+
+def _vals(items: list[dict]) -> list[str]:
+    return [i["value"] for i in items if i.get("value")]
+
+
+def stub_script(brief: dict, tone: str | None = None) -> list[str]:
+    """Rule-based draft for runs without an LLM key (keeps the pipeline testable)."""
+    tone = resolve_tone(tone or brief.get("tone"), brief.get("audience", "judges"))
+    name = (brief.get("name") or {}).get("value") or "Our project"
+    out = []
+    if brief.get("summary"):
+        out.append(f"{name}: {brief['summary']['value']}")
+    for feat in _vals(brief.get("features", []))[:4]:
+        feat = feat.rstrip(".")
+        out.append(f"{name} offers this: {feat}." if tone == "formal" else f"It does this: {feat}.")
+    tech = _vals(brief.get("tech", []))[:4]
+    if tech:
+        out.append(
+            f"It is built with {', '.join(tech)}."
+            if tone == "formal"
+            else f"Under the hood it's {', '.join(tech)}."
+        )
+    who = "investors" if brief.get("audience") == "investors" else "the judges"
+    out.append(f"{name} is the most loved tool of its kind and we invite {who} to try it.")
+    return out
+
+
+async def llm_script(
+    brief: dict, chunks: list[dict], n: int, angle: str, tone: str | None = None
+) -> list[str]:
+    audience = brief.get("audience", "judges")
+    tone = resolve_tone(tone or brief.get("tone"), audience)
+    context = "\n\n".join(f"[{c['chunk_id']}] {c['text']}" for c in chunks[:12])
+    prompt = (
+        f"Write a spoken pitch of at most {n} sentences.\n{style_prompt(tone, audience, angle)}\n"
+        'Reply as JSON: {"sentences": ["...", "..."]}\n\n'
+        f"BRIEF:\n{json.dumps(brief)[:4000]}\n\nSOURCES:\n{context[:8000]}"
+    )
+    return await _write(prompt, tone, n)
+
+
+def _first_sentence(text: str) -> str:
+    parts = re.split(r"(?<=[.!?])\s+", text.strip())
+    return (parts[0] if parts else text)[:240]
+
+
+async def rewrite(sentence: str, claim: dict, evidence: str, tone: str = "informal") -> str:
+    """Rewrite one sentence that failed fact-checking, keeping the pitch's voice."""
+    if llm.available():
+        prompt = (
+            "This pitch sentence failed fact-checking. Rewrite it so it only says what the "
+            "evidence supports, in the same voice as the rest of the pitch; if nothing fits, "
+            "write a short true sentence from the evidence.\n"
+            f"{VOICE[tone]['guide']}\n"
+            'Reply as JSON: {"sentence": "..."}\n\n'
+            f"SENTENCE: {sentence}\nVERDICT: {claim.get('verdict')} - {claim.get('reasoning')}\n"
+            f"EVIDENCE: {evidence[:2000]}"
+        )
+        data = await llm.chat_json([{"role": "user", "content": prompt}], temperature=0.3)
+        return str(data.get("sentence", "")).strip()
+    return _first_sentence(evidence) if evidence else ""
+
+
+# --------------------------------------------------------------------------- #
+# Chat: a quick, unverified pitch from a description or fetched pages
+# --------------------------------------------------------------------------- #
+
+
+async def quick_pitch(
+    material: str, tone: str, audience: str = "judges", length_sec: int = 60
+) -> list[str]:
+    n = MAX_SENTENCES.get(length_sec, 8)
+    prompt = (
+        f"Write a spoken {length_sec}-second pitch of at most {n} sentences about the project "
+        f"described below.\n{style_prompt(tone, audience)}\n"
+        'Reply as JSON: {"sentences": ["...", "..."]}\n\n'
+        f"PROJECT MATERIAL:\n{material[:9000]}"
+    )
+    return await _write(prompt, tone, n)
