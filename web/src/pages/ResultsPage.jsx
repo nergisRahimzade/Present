@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { AudioCard, CreditsCard, ScoreCard } from '../components/Panels'
 import { Shell } from '../components/Shell'
+import { ReadmeVsCodePanel, RejectedEvidencePanel } from '../components/VerifierPanels'
 import { VerdictBadge } from '../components/VerdictBadge'
 import { getEvents, getJob } from '../lib/api'
 import { usePoll } from '../lib/usePoll'
@@ -109,7 +110,7 @@ export function ResultsPage() {
           <section className="card p-6 sm:p-8">
             <div className="flex items-baseline justify-between">
               <h2 className="label">Script {j.script && `v${j.script.version}`}</h2>
-              <span className="label">Rejected evidence: {j.rejected_evidence}</span>
+              <span className="label">{j.claims.length} claims checked</span>
             </div>
             {!j.script ? (
               <p className="mt-6 text-roast">
@@ -139,6 +140,10 @@ export function ResultsPage() {
           {claim && <SourcePanel claim={claim} source={j.sources[claim.chunk_id]} onClose={() => setOpenClaim(null)} />}
 
           <ScoreCard v1={j.score_v1} v2={j.score_v2} claims={j.claims} />
+          <div className="grid gap-6 md:grid-cols-2">
+            <ReadmeVsCodePanel claims={j.claims} onOpen={setOpenClaim} />
+            <RejectedEvidencePanel count={j.rejected_evidence} quotes={j.rejected_quotes} />
+          </div>
           <div className="grid gap-6 md:grid-cols-2">
             <AudioCard
               url={j.audio_url}
