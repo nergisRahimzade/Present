@@ -13,6 +13,7 @@ npm run dev
 ```
 
 It runs on a built-in mock job by default, so it works before the backend exists.
+Preview the error states with `/jobs/demo?mock=fail-agent` or `/jobs/demo?mock=fail-tts`.
 To use the real job store, run it on port 8000 and start with `VITE_USE_MOCK=false npm run dev`.
 `/api/*` is proxied to `JOBSTORE_URL` (default `http://localhost:8000`).
 
