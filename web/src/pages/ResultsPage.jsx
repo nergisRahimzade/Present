@@ -1,0 +1,204 @@
+import { useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { AnglePanel } from '../components/AnglePanel'
+import { AudioCard, CreditsCard, ScoreCard } from '../components/Panels'
+import { Shell } from '../components/Shell'
+import { ReadmeVsCodePanel, RejectedEvidencePanel } from '../components/VerifierPanels'
+import { VerdictBadge } from '../components/VerdictBadge'
+import { getEvents, getJob } from '../lib/api'
+import { usePoll } from '../lib/usePoll'
+import { AGENT_INFO } from '../lib/verdicts'
+
+const STATUS_STYLE = {
+  waiting: 'text-mocha',
+  working: 'text-sage',
+  done: 'text-roast',
+  failed: 'text-v-contradicted',
+  stopped: 'text-mocha',
+}
+
+export function ResultsPage() {
+  const { id } = useParams()
+  const job = usePoll(() => getJob(id), 1000, (j) => j?.status === 'done' || j?.status === 'failed')
+  const events = usePoll(() => getEvents(id), 1000, () => ['done', 'failed'].includes(job.data?.status))
+  const [openClaim, setOpenClaim] = useState(null)
+
+  const j = job.data
+  if (job.error && !j) {
+    return (
+      <Shell>
+        <div className="card mt-10 p-8">
+          <h1 className="font-display text-2xl">We couldn't reach the job store.</h1>
+          <p className="mt-2 text-roast">{job.error.message}</p>
+          <Link to="/" className="mt-4 inline-block text-sage underline">Start over</Link>
+        </div>
+      </Shell>
+    )
+  }
+  if (!j) return <Shell><p className="label mt-10">Loading ticket…</p></Shell>
+
+  const claim = j.claims.find((c) => c.claim_id === openClaim)
+  const lastEvent = (agent) => [...(events.data ?? [])].reverse().find((e) => e.agent === agent)
+
+  return (
+    <Shell right={<Link to="/" className="text-sm text-sage hover:underline">New pitch</Link>}>
+      <div className="flex flex-wrap items-end justify-between gap-4 pt-4">
+        <div>
+          <p className="label">
+            Ticket {j.job_id} · {j.length_sec / 60} min · for {j.audience}
+            {j.angle && ` · ${j.angle} angle`}
+          </p>
+          <h1 className="mt-2 font-display text-4xl font-medium tracking-tight">
+            {{ done: 'Your pitch is ready.', failed: 'This order didn\u2019t make it.' }[j.status] ?? 'Brewing your pitch…'}
+          </h1>
+        </div>
+      </div>
+
+      {j.status === 'failed' && (
+        <div role="alert" className="mt-6 rounded-2xl border border-v-contradicted/30 bg-v-contradicted/5 px-5 py-4">
+          <p className="font-medium text-v-contradicted">The job stopped: {j.error ?? 'an agent failed'}</p>
+          <p className="mt-1 text-sm text-roast">
+            Anything finished before the failure is still shown below.{' '}
+            <Link to="/" className="text-sage underline">Try again</Link>
+          </p>
+        </div>
+      )}
+      {job.error && (
+        <p role="status" className="well mt-6 px-4 py-3 text-sm text-roast">
+          Lost connection to the job store ({job.error.message}). Retrying every second…
+        </p>
+      )}
+
+      {j.warnings.map((w) => (
+        <p key={w.url} className="well mt-6 px-4 py-3 text-sm text-roast">
+          <span className="font-mono text-v-mismatch">Skipped source</span> {w.url}: {w.message}. The job
+          continues with your other links.
+        </p>
+      ))}
+
+      <div className="mt-8 grid gap-6 lg:grid-cols-[18rem_1fr]">
+        {/* Live agent view */}
+        <aside className="card h-fit p-5">
+          <h2 className="label">The bar</h2>
+          <ul className="mt-4 grid gap-4">
+            {j.agents.map((a) => (
+              <li key={a.name} className="grid gap-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium">
+                    {AGENT_INFO[a.name]?.name ?? a.name}
+                    <span className="ml-2 font-mono text-xs text-mocha">{AGENT_INFO[a.name]?.station}</span>
+                  </span>
+                  <span className={`flex items-center gap-1 font-mono text-xs ${STATUS_STYLE[a.status]}`}>
+                    {a.status === 'working' && <span className="steam" aria-hidden>~</span>}
+                    {a.status}
+                  </span>
+                </div>
+                <p className={`min-h-[1.25rem] text-xs ${a.status === 'failed' ? 'text-v-contradicted' : 'text-roast'}`}>
+                  {a.error ?? lastEvent(a.name)?.message ?? ''}
+                </p>
+              </li>
+            ))}
+          </ul>
+          <details className="mt-5 border-t border-dashed border-crema pt-4">
+            <summary className="label cursor-pointer">Event log ({events.data?.length ?? 0})</summary>
+            <ol className="mt-3 grid max-h-60 gap-1.5 overflow-auto font-mono text-[0.6875rem] text-roast">
+              {(events.data ?? []).map((e, i) => (
+                <li key={i}><span className="text-mocha">{e.agent}</span> {e.message}</li>
+              ))}
+            </ol>
+          </details>
+        </aside>
+
+        <div className="grid gap-6">
+          {/* Script with verdict badges */}
+          <section className="card p-6 sm:p-8">
+            <div className="flex items-baseline justify-between">
+              <h2 className="label">Script {j.script && `v${j.script.version}`}</h2>
+              <span className="label">{j.claims.length} claims checked</span>
+            </div>
+            {!j.script ? (
+              <p className="mt-6 text-roast">
+                {j.status === 'failed' ? 'No script was written before the job stopped.' : 'The Pitch agent is still writing.'}
+              </p>
+            ) : (
+              <div className="mt-5 grid gap-4 font-display text-xl leading-relaxed">
+                {j.script.sentences.map((s) => (
+                  <p key={s.sentence_id}>
+                    {s.text}{' '}
+                    {j.claims.filter((c) => c.sentence_id === s.sentence_id).map((c) => (
+                      <span key={c.claim_id} className="mr-1">
+                        <VerdictBadge
+                          verdict={c.verdict}
+                          active={openClaim === c.claim_id}
+                          onClick={() => setOpenClaim(openClaim === c.claim_id ? null : c.claim_id)}
+                        />
+                      </span>
+                    ))}
+                  </p>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Source panel */}
+          {claim && <SourcePanel claim={claim} source={j.sources[claim.chunk_id]} onClose={() => setOpenClaim(null)} />}
+
+          <AnglePanel vote={j.angle_vote} angle={j.angle} />
+          <ScoreCard v1={j.score_v1} v2={j.score_v2} claims={j.claims} />
+          <div className="grid gap-6 md:grid-cols-2">
+            <ReadmeVsCodePanel claims={j.claims} onOpen={setOpenClaim} />
+            <RejectedEvidencePanel count={j.rejected_evidence} quotes={j.rejected_quotes} />
+          </div>
+          <div className="grid gap-6 md:grid-cols-2">
+            <AudioCard
+              url={j.audio_url}
+              duration={j.audio_duration_sec}
+              target={j.length_sec}
+              error={j.audio_error}
+              script={j.script}
+              jobDone={j.status === 'done'}
+            />
+            <CreditsCard credits={j.credits} />
+          </div>
+        </div>
+      </div>
+    </Shell>
+  )
+}
+
+
+function SourcePanel({ claim, source, onClose }) {
+  const quote = claim.quote
+  const at = source && quote ? source.text.indexOf(quote) : -1
+  return (
+    <section className="card p-6" aria-live="polite">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <VerdictBadge verdict={claim.verdict} withLabel />
+          <p className="mt-2 text-sm text-roast">{claim.text}</p>
+        </div>
+        <button onClick={onClose} className="label hover:text-espresso">Close</button>
+      </div>
+      {source ? (
+        <>
+          <blockquote key={claim.claim_id} className="quote-reveal well mt-4 whitespace-pre-wrap px-4 py-3 font-mono text-sm leading-relaxed">
+            {at >= 0 ? (
+              <>
+                {source.text.slice(0, at)}
+                <mark className="rounded bg-sage-soft px-0.5 text-espresso">{quote}</mark>
+                {source.text.slice(at + quote.length)}
+              </>
+            ) : (
+              source.text
+            )}
+          </blockquote>
+          <a href={source.url} target="_blank" rel="noreferrer" className="mt-3 inline-block font-mono text-xs text-sage hover:underline">
+            {source.url}
+          </a>
+        </>
+      ) : (
+        <p className="mt-4 text-sm text-roast">No source passage backs this claim.</p>
+      )}
+    </section>
+  )
+}

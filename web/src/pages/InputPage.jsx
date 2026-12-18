@@ -1,0 +1,152 @@
+import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { Segmented } from '../components/Segmented'
+import { Shell } from '../components/Shell'
+import { SlotWord } from '../components/SlotWord'
+import { createJob } from '../lib/api'
+
+const HERO_WORDS = ['sourced', 'quoted', 'checked', 'proven']
+const FIELDS = [
+  { key: 'repo', label: 'GitHub repo', placeholder: 'https://github.com/you/project', required: true },
+  { key: 'demo', label: 'Live demo', placeholder: 'https://your-demo.app', required: true },
+  { key: 'doc', label: 'Doc (optional)', placeholder: 'https://docs.your-project.dev', required: false },
+]
+
+const isUrl = (s) => {
+  try {
+    return ['http:', 'https:'].includes(new URL(s).protocol)
+  } catch {
+    return false
+  }
+}
+
+export function InputPage() {
+  const navigate = useNavigate()
+  const [urls, setUrls] = useState({ repo: '', demo: '', doc: '' })
+  const [length, setLength] = useState('60')
+  const [audience, setAudience] = useState('judges')
+  const [touched, setTouched] = useState(false)
+  const [error, setError] = useState(null)
+  const [busy, setBusy] = useState(false)
+
+  const fieldError = (f) => {
+    const v = urls[f.key].trim()
+    if (!v) return f.required ? 'Needed' : null
+    return isUrl(v) ? null : 'Not a URL'
+  }
+  const valid = FIELDS.every((f) => !fieldError(f))
+
+  async function submit(e) {
+    e.preventDefault()
+    setTouched(true)
+    if (!valid) return
+    setBusy(true)
+    setError(null)
+    try {
+      const { job_id } = await createJob({
+        urls: FIELDS.map((f) => urls[f.key].trim()).filter(Boolean),
+        length_sec: Number(length),
+        audience,
+      })
+      navigate(`/jobs/${job_id}`)
+    } catch (err) {
+      setError(`Couldn't start the job: ${err.message}`)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Shell>
+      <div className="grid items-start gap-12 pt-6 lg:grid-cols-[1.1fr_1fr] lg:pt-16">
+        <section>
+          <p className="label">Verified pitch bar</p>
+          <h1 className="mt-4 font-display text-5xl leading-[1.05] font-medium tracking-tight sm:text-6xl">
+            A pitch where every claim is{' '}
+            <SlotWord words={HERO_WORDS} className="text-sage italic" />.
+          </h1>
+          <p className="mt-6 max-w-md text-lg leading-relaxed text-roast">
+            Paste your links. Our agents write the pitch, then check each sentence against your
+            sources and show you the quote behind it.
+          </p>
+          <ol className="mt-10 grid max-w-md gap-3 font-mono text-sm text-roast">
+            {['Grind: scrape your links into a brief', 'Brew: write the script', 'Taste: verify every claim, fix what fails'].map((s, i) => (
+              <li key={s} className="flex gap-3">
+                <span className="text-mocha">0{i + 1}</span>
+                {s}
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        <form onSubmit={submit} noValidate className="card ticket-edge pb-10">
+          <div className="flex items-baseline justify-between border-b border-dashed border-crema px-7 py-5">
+            <h2 className="font-display text-2xl font-medium">Your order</h2>
+            <span className="label">new ticket</span>
+          </div>
+
+          <div className="grid gap-5 px-7 pt-6">
+            {FIELDS.map((f) => {
+              const err = touched && fieldError(f)
+              return (
+                <label key={f.key} className="grid gap-1.5">
+                  <span className="flex justify-between text-sm font-medium">
+                    {f.label}
+                    {err && <span className="font-mono text-xs text-v-contradicted">{err}</span>}
+                  </span>
+                  <input
+                    type="url"
+                    inputMode="url"
+                    value={urls[f.key]}
+                    onChange={(e) => setUrls({ ...urls, [f.key]: e.target.value })}
+                    placeholder={f.placeholder}
+                    aria-invalid={!!err}
+                    className={`well w-full px-3.5 py-2.5 font-mono text-sm placeholder:text-mocha/60 focus:bg-paper ${
+                      err ? 'ring-1 ring-v-contradicted' : ''
+                    }`}
+                  />
+                </label>
+              )
+            })}
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-1.5">
+                <span className="text-sm font-medium">Size</span>
+                <Segmented
+                  name="length"
+                  value={length}
+                  onChange={setLength}
+                  options={[
+                    { value: '60', label: 'Single', sub: '1 min' },
+                    { value: '180', label: 'Double', sub: '3 min' },
+                  ]}
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <span className="text-sm font-medium">For</span>
+                <Segmented
+                  name="audience"
+                  value={audience}
+                  onChange={setAudience}
+                  options={[
+                    { value: 'judges', label: 'Judges' },
+                    { value: 'investors', label: 'Investors' },
+                  ]}
+                />
+              </div>
+            </div>
+
+            {error && <p className="text-sm text-v-contradicted">{error}</p>}
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="mt-2 rounded-full bg-sage px-6 py-3.5 font-medium text-paper shadow-[0_1px_0_rgb(255_255_255/.25)_inset] transition hover:bg-sage-deep active:translate-y-px disabled:opacity-60"
+            >
+              {busy ? 'Starting…' : 'Generate verified pitch'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </Shell>
+  )
+}

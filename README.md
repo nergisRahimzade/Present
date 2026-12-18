@@ -184,30 +184,31 @@ cp .env.example .env
 
 | Variable | Purpose |
 |---|---|
-| `LLM_API_KEY` | LLM for claim extraction, judging and the pitch |
+| `AGENT_MODE` | `local` (default) or `mailbox` (Agentverse / ASI:One) |
+| `ASI_ONE_API_KEY` | ASI:One LLM for the pitch and judging (stubs run without it) |
+| `AGENTVERSE_API_KEY` | Agentverse registration |
 | `EMBEDDING_API_KEY` | Embeddings for retrieval |
 | `GITHUB_TOKEN` | README and dependency files |
 | `JOBSTORE_URL` | Default `http://localhost:8000` |
-| `SCRAPER_SEED`, `PITCH_SEED`, `VERIFIER_SEED` | Seeds that keep each agent's address the same across restarts |
+| `SCRAPER_SEED`, `PITCH_SEED`, `VERIFIER_SEED`, `TTS_SEED` | Seeds that keep each agent's address the same across restarts |
 | `TTS_AGENT_ADDRESS` | Address of the bought TTS agent |
 | `PERSONA_AGENT_ADDRESS` | Address of the bought persona agent (optional) |
+| `SOURCE_AGENT_ADDRESS` | Bought agent that reads pages we can't scrape (optional) |
 
 ### 3. Run
 
-Start each process in its own terminal:
-
 ```bash
-# Job store
-uvicorn store.main:app --port 8000
+# End-to-end check, no keys needed
+.venv/bin/python tests/smoke_test.py
 
-# Agents (run from the repo root so `shared` can be imported)
-python -m agents.scraper_agent
-python -m agents.pitch_agent
-python -m agents.verifier.agent
+# Job store + all four pipeline agents (logs in logs/)
+scripts/dev.sh
 
 # Website
 cd web && npm run dev
 ```
+
+See [docs/INTEGRATION.md](docs/INTEGRATION.md) for the pipeline, bought-agent fallbacks and Agentverse registration (`scripts/register_agents.py`).
 
 Open the URL Vite prints (usually `http://localhost:5173`), paste your links and click **Generate verified pitch**.
 
