@@ -17,6 +17,7 @@ import re
 import shutil
 import wave
 
+import httpx
 from uagents import Context
 
 from shared import jobstore
@@ -42,6 +43,42 @@ async def say_to_file(text: str, path) -> None:
         raise RuntimeError(f"say failed: {err.decode()[:200]}")
 
 
+MIN_AUDIO_SEC = 0.5
+
+
+def wav_seconds(path) -> float:
+    with wave.open(str(path)) as w:
+        rate = w.getframerate()
+        return w.getnframes() / rate if rate else 0.0
+
+
+def check_wav(path) -> float:
+    """Duration of a usable WAV; raises if the file is missing, broken or (near) silent-empty."""
+    try:
+        secs = wav_seconds(path)
+    except (FileNotFoundError, wave.Error, EOFError) as exc:
+        raise RuntimeError(f"audio file is unreadable ({exc})") from exc
+    if secs < MIN_AUDIO_SEC:
+        raise RuntimeError(f"audio file is only {secs:.1f} s long")
+    return round(secs, 1)
+
+
+async def link_ok(url: str) -> bool:
+    """A bought agent's audio link must answer with a non-empty body."""
+    try:
+        async with httpx.AsyncClient(timeout=10, follow_redirects=True) as client:
+            async with client.stream("GET", url) as resp:
+                if resp.status_code >= 400:
+                    return False
+                if resp.headers.get("content-length") == "0":
+                    return False
+                async for chunk in resp.aiter_bytes():
+                    return bool(chunk)
+                return False
+    except httpx.HTTPError:
+        return False
+
+
 @agent.on_message(model=Verified)
 async def on_verified(ctx: Context, sender: str, msg: Verified):
     job_id = msg.job_id
@@ -51,23 +88,28 @@ async def on_verified(ctx: Context, sender: str, msg: Verified):
         text = " ".join(s["text"] for s in scripts[-1]["sentences"])
         reply = await chat.ask(ctx, "TTS", text, timeout=90)
         links = (reply.uris + URL.findall(reply.text)) if reply else []
-        if links:
-            await jobstore.put(job_id, "outputs", {"kind": "audio_url", "value": links[0]})
+        good = None
+        for link in links:
+            if await link_ok(link):
+                good = link
+                break
+        if good:
+            await jobstore.put(job_id, "outputs", {"kind": "audio_url", "value": good})
             await jobstore.put(job_id, "outputs", {"kind": "audio_source", "value": "bought"})
             await jobstore.event(job_id, NAME, "Audio from the bought TTS agent")
         else:
             if reply is not None:
-                await jobstore.event(job_id, NAME, "Bought TTS agent sent no audio link; "
-                                     "using `say`", level="warning")
+                why = "a link that doesn't play" if links else "no audio link"
+                await jobstore.event(job_id, NAME, f"Bought TTS agent sent {why}; using `say`",
+                                     level="warning")
             try:
                 AUDIO_DIR.mkdir(parents=True, exist_ok=True)
                 path = AUDIO_DIR / f"{job_id}.wav"
                 await say_to_file(text, path)
+                secs = check_wav(path)  # publish only audio that actually plays
                 await jobstore.put(job_id, "outputs",
                                    {"kind": "audio_url", "value": f"/audio/{path.name}"})
                 await jobstore.put(job_id, "outputs", {"kind": "audio_source", "value": "say"})
-                with wave.open(str(path)) as w:
-                    secs = round(w.getnframes() / w.getframerate(), 1)
                 await jobstore.put(job_id, "outputs",
                                    {"kind": "audio_duration_sec", "value": secs})
                 await jobstore.event(job_id, NAME, "Audio ready (fallback voice)")
