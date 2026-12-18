@@ -63,6 +63,7 @@ def main() -> None:
 
     for a in AGENTS:
         procs[a] = subprocess.Popen([PY, "-m", f"agents.{a}_agent"], cwd=ROOT)
+        print(f"[supervisor] started {a} pid={procs[a].pid}", flush=True)
 
     deadline = time.time() + float(os.getenv("READY_TIMEOUT_SEC", "60"))
     waiting = set(AGENTS)

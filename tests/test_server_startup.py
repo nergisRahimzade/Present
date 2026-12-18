@@ -29,9 +29,9 @@ def _env(tmp_path, **extra):
                ("SCRAPER", "PITCH", "VERIFIER", "TTS")}, **extra}
 
 
-def _start(env):
+def _start(env, output=subprocess.PIPE):
     return subprocess.Popen(["bash", "scripts/start_server.sh"], cwd=ROOT, env=env,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            stdout=output, stderr=subprocess.STDOUT, text=True,
                             start_new_session=True)
 
 
@@ -70,7 +70,9 @@ def test_duplicate_seeds_never_report_healthy(tmp_path):
 
 
 def test_good_start_reports_every_agent_ready_and_restarts_on_crash(tmp_path):
-    proc = _start(_env(tmp_path))
+    log = tmp_path / "supervisor.log"
+    with log.open("w") as output:
+        proc = _start(_env(tmp_path), output)
     try:
         body = None
         for _ in range(120):
@@ -82,15 +84,17 @@ def test_good_start_reports_every_agent_ready_and_restarts_on_crash(tmp_path):
                                                                "verifier", "tts"}
         # an agent dying later takes the whole service down, so the host restarts it
         # only this service's pitch agent (its process group), never another run's
-        pid = subprocess.run(["pgrep", "-g", str(proc.pid), "-f", "agents.pitch_agent"],
-                             capture_output=True, text=True).stdout.split()
-        assert len(pid) == 1, pid
-        os.kill(int(pid[0]), 9)
+        prefix = "[supervisor] started pitch pid="
+        pids = [int(line[len(prefix):]) for line in log.read_text().splitlines()
+                if line.startswith(prefix)]
+        assert len(pids) == 1 and proc.poll() is None
+        assert os.getpgid(pids[0]) == proc.pid
+        os.kill(pids[0], 9)
         try:
             proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
             pytest.fail("service kept running after its pitch agent died")
-        assert proc.returncode != 0, proc.stdout.read()
+        assert proc.returncode != 0, log.read_text()
     finally:
         _stop(proc)
 
