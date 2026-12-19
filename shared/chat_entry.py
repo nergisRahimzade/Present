@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 
 import httpx
 
@@ -31,7 +32,44 @@ HELP_VERIFIER = (
 )
 
 
+CHAT_WAIT_SEC = 25  # answer before the chat gives up on us
+STATUS_RE = re.compile(r"\bstatus\s+([0-9a-f]{12})\b", re.IGNORECASE)
+
+
+def _job_reply(job: dict) -> str:
+    """The chat answer for a job as it stands now: finished, failed or still running."""
+    job_id = job["job_id"]
+    if job["status"] == "failed":
+        return f"Sorry, I couldn't finish this pitch: {job['error']}"
+    if job["status"] != "done":
+        return (f"Job {job_id}: Working on your verified pitch, send 'status {job_id}' "
+                "in about a minute.")
+    verdict = {c["claim_id"]: c["verdict"] for c in job["claims"]}
+    lines = [f"{BADGE.get(verdict.get(s['claim_id']), '?')} {s['text']}"
+             for s in job["script"]["sentences"]]
+    score = job["score_v2"] if job["score_v2"] is not None else job["score_v1"]
+    tone = (job["brief"] or {}).get("tone")
+    voice = f", {tone} voice" if tone else ""
+    out = [f"**Verified pitch** ({job['length_sec']} s, for {job['audience']}{voice}), "
+           f"groundedness {score:.0%}", "", *lines]
+    if job["score_v2"] is not None:
+        out += ["", f"Before the fix pass: {job['score_v1']:.0%}"]
+    audio = job.get("audio_url")
+    if audio and audio.startswith("http") and "localhost" not in audio:
+        out += ["", f"Audio: {audio}"]
+    return "\n".join(out)
+
+
 async def pipeline_reply(ctx, sender: str, text: str, tone: str | None = None) -> str:
+    asked = STATUS_RE.search(text)
+    if asked:
+        job_id = asked.group(1).lower()
+        async with httpx.AsyncClient(timeout=30) as client:
+            r = await client.get(f"{JOBSTORE_URL}/jobs/{job_id}")
+        if r.status_code == 404:
+            return f"I can't find a job called {job_id}. Paste your project links to start one."
+        r.raise_for_status()
+        return _job_reply(r.json())
     urls = find_urls(text)[:3]
     if not urls:
         return HELP_PIPELINE
@@ -42,32 +80,16 @@ async def pipeline_reply(ctx, sender: str, text: str, tone: str | None = None) -
                     else "formal" if re.search(r"\bformal\b", low) else None)
     if tone:
         body["tone"] = tone
+    deadline = time.monotonic() + CHAT_WAIT_SEC
     async with httpx.AsyncClient(timeout=30) as client:
         r = await client.post(f"{JOBSTORE_URL}/jobs", json=body)
         r.raise_for_status()
         job_id = r.json()["job_id"]
-        for _ in range(240):
+        while True:
             job = (await client.get(f"{JOBSTORE_URL}/jobs/{job_id}")).json()
-            if job["status"] in {"done", "failed"}:
-                break
+            if job["status"] in {"done", "failed"} or time.monotonic() >= deadline:
+                return _job_reply(job)
             await asyncio.sleep(1)
-        else:
-            return f"Still working on it (job {job_id}). Please ask again in a minute."
-    if job["status"] == "failed":
-        return f"Sorry, I couldn't finish this pitch: {job['error']}"
-    verdict = {c["claim_id"]: c["verdict"] for c in job["claims"]}
-    lines = [f"{BADGE.get(verdict.get(s['claim_id']), '?')} {s['text']}"
-             for s in job["script"]["sentences"]]
-    score = job["score_v2"] if job["score_v2"] is not None else job["score_v1"]
-    voice = f", {tone} voice" if tone else ""
-    out = [f"**Verified pitch** ({body['length_sec']} s, for {body['audience']}{voice}), "
-           f"groundedness {score:.0%}", "", *lines]
-    if job["score_v2"] is not None:
-        out += ["", f"Before the fix pass: {job['score_v1']:.0%}"]
-    audio = job.get("audio_url")
-    if audio and audio.startswith("http") and "localhost" not in audio:
-        out += ["", f"Audio: {audio}"]
-    return "\n".join(out)
 
 
 async def verify_reply(text: str, verify_one) -> str:

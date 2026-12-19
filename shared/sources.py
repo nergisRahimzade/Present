@@ -11,6 +11,7 @@ import httpx
 import trafilatura
 
 CHUNK_CHARS = 800
+MAX_SOURCE_CHARS = 30_000  # per source, so one huge page can't crowd out the others
 DEP_FILES = ["requirements.txt", "pyproject.toml", "package.json"]
 
 
@@ -53,6 +54,7 @@ async def fetch_page(client: httpx.AsyncClient, url: str) -> list[tuple[str, str
 
 
 def chunk(url: str, text: str, start_id: int) -> list[dict]:
+    text = text[:MAX_SOURCE_CHARS]
     paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
     chunks, buf, offset, buf_start = [], "", 0, 0
     for p in paras:
@@ -68,6 +70,18 @@ def chunk(url: str, text: str, start_id: int) -> list[dict]:
          "end_offset": s + len(t)}
         for i, (t, s) in enumerate(chunks)
     ]
+
+
+def chunk_sources(sources: list[tuple[str, str]]) -> list[dict]:
+    """Chunk every source, keeping only the first of any chunks with the same text."""
+    out: list[dict] = []
+    seen: set[str] = set()
+    for url, text in sources:
+        for c in chunk(url, text, 0):
+            if c["text"] not in seen:
+                seen.add(c["text"])
+                out.append({**c, "chunk_id": f"k{len(out)}"})
+    return out
 
 
 async def fetch_url(client: httpx.AsyncClient, url: str) -> list[tuple[str, str]]:
