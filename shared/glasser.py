@@ -4,13 +4,14 @@ Glasser (https://glasser.ai) sells third-party APIs behind one remote MCP server
 its Brave web search: a flat $0.005 per search, and provider errors are free. (Its Google
 search is cheaper, but hides most links behind google.com redirects.)
 
-Needs GLASSER_API_KEY in .env and the MCP extra: pip install "fetch-hackkit[mcp]".
+Needs GLASSER_API_KEY in .env (without it the Scraper skips this step) and the MCP extra: pip install "fetch-hackkit[mcp]".
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import uuid
@@ -43,9 +44,15 @@ def _key() -> str:
     return os.getenv("GLASSER_API_KEY", "").strip()
 
 
-def require_key() -> None:
-    if not _key():
-        raise RuntimeError("Set GLASSER_API_KEY in .env before running the Scraper.")
+def available() -> bool:
+    return bool(_key())
+
+
+def warn_if_no_key() -> None:
+    if not available():
+        logging.getLogger("glasser").warning(
+            "\n%s\nGLASSER_API_KEY is not set: the Scraper will NOT search for code or dataset "
+            "links.\nGet a key at https://glasser.ai and add it to .env.\n%s", "!" * 78, "!" * 78)
 
 
 def _first_error(exc: BaseException) -> BaseException:

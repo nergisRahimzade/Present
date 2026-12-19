@@ -13,6 +13,8 @@ import sys
 import uuid
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 TTS = "agent1qtestboughttts000000000000000000000000000000000000000000000"
@@ -144,6 +146,18 @@ def test_right_session_wrong_sender_is_dropped(monkeypatch):
         return await task
 
     assert asyncio.run(run()) is None
+
+
+def test_ask_or_raise_gives_a_short_reason(monkeypatch):
+    chat = _setup(monkeypatch)
+    from shared.bought import BoughtError
+    ask = lambda: asyncio.run(  # noqa: E731
+        chat.ask_or_raise(FakeCtx(uuid.uuid4(), []), "TTS", "A", timeout=0.05))
+    with pytest.raises(BoughtError, match="^timed out$"):
+        ask()
+    monkeypatch.setenv("TTS_AGENT_ADDRESS", "")
+    with pytest.raises(BoughtError, match="^no agent address set$"):
+        ask()
 
 
 def test_copy_of_real_context_sends_in_new_session():

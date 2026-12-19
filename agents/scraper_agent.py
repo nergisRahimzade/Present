@@ -348,6 +348,10 @@ async def _paper_title(text: str) -> str:
 async def _glasser_sources(job_id: str, urls: list[str],
                            sources: list[tuple[str, str]]) -> list[str]:
     """One Glasser search for the paper's code or data. [] if it fails or finds nothing."""
+    if not glasser.available():
+        await jobstore.event(job_id, NAME, "Glasser skipped: no GLASSER_API_KEY set",
+                             level="warning")
+        return []
     paper_text = sources[0][1]
     try:
         title = await _paper_title(paper_text)
@@ -426,5 +430,5 @@ async def on_job(ctx: Context, req: JobRequest) -> Ack:
 
 
 if __name__ == "__main__":
-    glasser.require_key()
+    glasser.warn_if_no_key()
     agent.run()

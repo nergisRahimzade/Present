@@ -5,6 +5,8 @@ marks the job done afterwards. Saved outputs (the website's panels read them):
 
     judge_questions  JSON list of 5 strings    or  judge_error
     slides_url       link to the .pptx         or  slides_outline (text)  or  slides_error
+
+The errors hold only the reason ("timed out"): the website adds "Slides unavailable:".
 """
 
 from __future__ import annotations
@@ -14,11 +16,10 @@ import json
 import re
 
 from shared import jobstore
+from shared.bought import BoughtError
 
 NAME = "tts"  # the step these calls belong to in the live view
 TIMEOUT_SEC = 60
-JUDGE_ERROR = "Q&A prep unavailable"
-SLIDES_ERROR = "Slides unavailable"
 
 
 def _value(brief: dict, *keys: str) -> str:
@@ -55,46 +56,54 @@ def pptx_link(uris: list[str]) -> str | None:
     return next((u for u in uris if re.search(r"\.pptx(?:$|[?#])", u, re.IGNORECASE)), None)
 
 
+def _reason(ctx, name: str, exc: Exception) -> str:
+    if isinstance(exc, BoughtError):  # already logged
+        return str(exc)
+    ctx.logger.exception(f"{name} failed")
+    return "something went wrong"
+
+
 async def _save(job_id: str, kind: str, value: str) -> None:
     await jobstore.put(job_id, "outputs", {"kind": kind, "value": value})
 
 
 async def _judge(ctx, chat, job_id: str) -> None:
+    questions, error = [], ""
     try:
         brief = await jobstore.get(job_id, "brief") or {}
-        reply = await chat.ask(ctx, "JUDGE", judge_prompt(brief), timeout=TIMEOUT_SEC)
-        questions = parse_questions(reply.text) if reply else []
-    except Exception:
-        ctx.logger.exception("Mock Judge failed")
-        questions = []
+        reply = await chat.ask_or_raise(ctx, "JUDGE", judge_prompt(brief), timeout=TIMEOUT_SEC)
+        questions = parse_questions(reply.text)
+        if not questions:
+            error = "the reply didn't have five questions"
+    except Exception as exc:
+        error = _reason(ctx, "Mock Judge", exc)
     if questions:
         await _save(job_id, "judge_questions", json.dumps(questions))
         await jobstore.event(job_id, NAME, "Q&A questions from Mock Judge")
     else:
-        await _save(job_id, "judge_error", JUDGE_ERROR)
-        await jobstore.event(job_id, NAME, JUDGE_ERROR, level="warning")
+        await _save(job_id, "judge_error", error)
+        await jobstore.event(job_id, NAME, f"Q&A prep unavailable: {error}", level="warning")
 
 
 async def _slides(ctx, chat, job_id: str) -> None:
-    kind, value = "slides_error", SLIDES_ERROR
+    kind, value = "slides_error", "the reply was empty"
     try:
         script = (await jobstore.get(job_id, "scripts"))[-1]
         text = " ".join(s["text"] for s in script["sentences"])
-        reply = await chat.ask(
+        reply = await chat.ask_or_raise(
             ctx, "SLIDES", f"{text} style: paper, slides: 6, for: researchers, no snow",
             timeout=TIMEOUT_SEC)
         # normally an attachment; some replies only write the link in the text
-        link = pptx_link(reply.uris + re.findall(r"https?://[^\s<>()\"']+", reply.text)
-                         ) if reply else None
+        link = pptx_link(reply.uris + re.findall(r"https?://[^\s<>()\"']+", reply.text))
         if link:
             kind, value = "slides_url", link
-        elif reply and reply.text.strip():
+        elif reply.text.strip():
             kind, value = "slides_outline", reply.text.strip()
-    except Exception:
-        ctx.logger.exception("Santa's Slides failed")
+    except Exception as exc:
+        value = _reason(ctx, "Santa's Slides", exc)
     await _save(job_id, kind, value)
     if kind == "slides_error":
-        await jobstore.event(job_id, NAME, SLIDES_ERROR, level="warning")
+        await jobstore.event(job_id, NAME, f"Slides unavailable: {value}", level="warning")
     else:
         what = "Slide deck" if kind == "slides_url" else "Slide outline"
         await jobstore.event(job_id, NAME, f"{what} from Santa's Slides")

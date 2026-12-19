@@ -14,7 +14,10 @@ Job store + the four pipeline agents in one container (they talk over localhost)
 | Build command | `pip install -r requirements.txt` |
 | Start command | `bash scripts/start_server.sh` |
 | Health check path | `/health` |
-| Env vars | `ASI_ONE_API_KEY`, `GITHUB_TOKEN`, `JOBSTORE_TOKEN` (any long random string), `AGENT_MODE=local` (see step 3 for `mailbox`) |
+| Env vars | `ASI_ONE_API_KEY`, `GITHUB_TOKEN`, `GLASSER_API_KEY`, `JOBSTORE_TOKEN` (any long random string), `AGENT_MODE=local` (see step 3 for `mailbox`) |
+
+The Scraper uses `GLASSER_API_KEY` to find code/dataset links, with one paid search per job. Get a key at
+https://glasser.ai. Without it the Scraper still starts, and each job gets a "Glasser skipped" warning.
 
 `scripts/start_server.sh` runs a supervisor (`scripts/run_server.py`):
 - the job store only starts once all four agents pass the uAgents readiness probe for their own

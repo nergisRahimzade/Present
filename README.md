@@ -199,6 +199,7 @@ cp .env.example .env
 | `AGENT_MODE` | `local` (default) or `mailbox` (reachable on Agentverse / ASI:One) |
 | `ASI_ONE_API_KEY` | LLM for claims, judging and the talk script |
 | `GITHUB_TOKEN` | Reading code repos used as sources |
+| `GLASSER_API_KEY` | The Scraper uses it to find code/dataset links (one paid search per job). Get one at https://glasser.ai. Without it the search is skipped |
 | `JOBSTORE_URL`, `JOBSTORE_TOKEN` | Job store address (default `http://localhost:8000`) and write token for public deploys |
 | `AGENTVERSE_API_KEY` | Agentverse registration |
 | `SCRAPER_SEED`, `PITCH_SEED`, `VERIFIER_SEED`, `TTS_SEED` | Keep each agent's address the same across restarts. Keep them secret |

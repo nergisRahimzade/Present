@@ -21,7 +21,8 @@ FACT = {"value": "Exports notes", "chunk_id": "k0"}
 TITLE = {"value": "EchoNotes", "chunk_id": "k0"}
 
 
-def run_process(monkeypatch, llm, has_key=True, page="# EchoNotes\n- Exports notes"):
+def run_process(monkeypatch, llm, has_key=True, page="# EchoNotes\n- Exports notes",
+                glasser_key=""):
     """Run one job with the network, job store and LLM replaced."""
     log = {"sent": [], "failed": [], "events": []}
 
@@ -51,6 +52,7 @@ def run_process(monkeypatch, llm, has_key=True, page="# EchoNotes\n- Exports not
         class logger:
             exception = staticmethod(lambda *a: None)
 
+    monkeypatch.setenv("GLASSER_API_KEY", glasser_key)  # blank: never a paid search in tests
     monkeypatch.setattr(scraper, "ASI1", FakeASI1)
     monkeypatch.setattr(scraper.llm, "available", lambda: has_key)
     monkeypatch.setattr(scraper, "fetch_url", fetch)
@@ -119,3 +121,19 @@ def test_limitations_need_the_authors_own_words(monkeypatch, page, kept):
     log = run_process(monkeypatch, lambda schema: schema(title=TITLE, abstract=FACT,
                                                          limitations=claim), page=page)
     assert log["brief"]["limitations"] == ({**claim, "source": URL} if kept else None)
+
+
+@pytest.mark.parametrize("key", ["", "dummy"])
+def test_glasser_runs_only_with_a_key(monkeypatch, key):
+    searches = []
+
+    async def search(title):
+        searches.append(title)
+        return []
+
+    monkeypatch.setattr(scraper.glasser, "search", search)
+    log = run_process(monkeypatch, lambda schema: schema(title=TITLE, features=[FACT]),
+                      glasser_key=key)
+    assert len(searches) == (1 if key else 0)
+    assert ("Glasser skipped: no GLASSER_API_KEY set" in log["events"]) == (not key)
+    assert log["sent"] == ["pitch"] and log["failed"] == []

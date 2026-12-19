@@ -16,6 +16,7 @@ Usage inside an agent module:
 
 `ask` returns None (never raises) when the address is unset, when running in
 local mode, on timeout, or on any send error, so callers just fall back.
+`ask_or_raise` is the same but raises BoughtError with a short reason to show.
 Paid agents (Payment Protocol) are not handled here: if a bought agent asks
 for payment, pay for it on Agentverse first or use the fallback.
 """
@@ -47,6 +48,10 @@ ENV = {"TTS": "TTS_AGENT_ADDRESS", "PERSONA": "PERSONA_AGENT_ADDRESS",
 
 def address(kind: str) -> str:
     return os.getenv(ENV[kind], "").strip()
+
+
+class BoughtError(RuntimeError):
+    """No reply. The message is a short reason to show a user, e.g. "timed out"."""
 
 
 @dataclass
@@ -112,13 +117,19 @@ class BoughtChat:
                 content=[TextContent(type="text", text=answer)], msg_id=uuid4()))
 
     async def ask(self, ctx: Context, kind: str, text: str, timeout: float = 45) -> Reply | None:
+        try:
+            return await self.ask_or_raise(ctx, kind, text, timeout)
+        except BoughtError:  # already logged
+            return None
+
+    async def ask_or_raise(self, ctx: Context, kind: str, text: str, timeout: float = 45) -> Reply:
         addr = address(kind)
         if not addr:
-            return None
+            raise BoughtError("no agent address set")
         timeout = min(timeout, float(os.getenv("BOUGHT_TIMEOUT_SEC", timeout)))
         if AGENT_MODE != "mailbox" and addr not in local_peers():
             ctx.logger.warning(f"{ENV[kind]} set but AGENT_MODE=local: using fallback")
-            return None
+            raise BoughtError("needs AGENT_MODE=mailbox")
         session = uuid4()
         fut = asyncio.get_running_loop().create_future()
         self._pending[session] = (addr, fut)
@@ -128,7 +139,8 @@ class BoughtChat:
             return await asyncio.wait_for(fut, timeout)
         except Exception as exc:  # timeout, unreachable, bad reply
             ctx.logger.warning(f"Bought {kind} agent failed ({type(exc).__name__}): fallback")
-            return None
+            timed_out = isinstance(exc, asyncio.TimeoutError)
+            raise BoughtError("timed out" if timed_out else "could not reach the agent") from exc
         finally:
             self._pending.pop(session, None)
 
