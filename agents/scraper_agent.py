@@ -379,8 +379,10 @@ async def run_job(ctx: Context, req: JobRequest) -> None:
         if not sources:
             raise RuntimeError("None of the links could be scraped")
         found = await _glasser_sources(job_id, req.urls, sources)
-        for got in await asyncio.gather(*(_scrape(ctx, client, job_id, u) for u in found)):
-            sources += got
+        extra = await asyncio.gather(*(_scrape(ctx, client, job_id, u) for u in found))
+        sources += [s for got in extra for s in got]
+        # the paper check reads the links in brief["urls"]
+        evidence = [u for u, got in zip(found, extra) if got and glasser.is_code_or_data(u)]
     chunks = chunk_sources(sources)
     await jobstore.put(job_id, "chunks", chunks)
     if not results[0]:
@@ -388,7 +390,7 @@ async def run_job(ctx: Context, req: JobRequest) -> None:
                              "brief is based on the other links only", level="warning")
     first_link = frozenset(url for url, _ in results[0])
     brief = await _brief_with_fallback(ctx, job_id, chunks, first_link)
-    brief.update({"length_sec": req.length_sec, "audience": req.audience, "urls": req.urls,
+    brief.update({"length_sec": req.length_sec, "audience": req.audience, "urls": [*req.urls, *evidence],
                   "paper_url": req.urls[0],  # the first link is the paper
                   "glasser_sources": found,
                   "tone": req.tone})

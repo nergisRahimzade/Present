@@ -111,6 +111,13 @@ def page_of(url: str) -> str | None:
     return None
 
 
+def is_code_or_data(url: str) -> bool:
+    """A repo, gist or dataset. A project page may only repeat the paper's own claims, so it
+    is no evidence for them."""
+    page = page_of(url)
+    return bool(page) and not (urlparse(page).hostname or "").endswith(".github.io")
+
+
 def _same(url: str) -> str:
     return (page_of(url) or url).lower().rstrip("/")
 
