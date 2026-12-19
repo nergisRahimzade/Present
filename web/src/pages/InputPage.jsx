@@ -7,9 +7,9 @@ import { createJob } from '../lib/api'
 
 const HERO_WORDS = ['sourced', 'quoted', 'checked', 'proven']
 const FIELDS = [
-  { key: 'repo', label: 'GitHub repo', placeholder: 'https://github.com/you/project', required: true },
-  { key: 'demo', label: 'Live demo', placeholder: 'https://your-demo.app', required: true },
-  { key: 'doc', label: 'Doc (optional)', placeholder: 'https://docs.your-project.dev', required: false },
+  { key: 'paper', label: 'Paper link', placeholder: 'https://arxiv.org/abs/1706.03762 or a .pdf link', required: true },
+  { key: 'src1', label: 'Source link (optional)', placeholder: 'Cited paper, dataset page or code repo', required: false },
+  { key: 'src2', label: 'Source link (optional)', placeholder: 'Cited paper, dataset page or code repo', required: false },
 ]
 
 const isUrl = (s) => {
@@ -22,9 +22,9 @@ const isUrl = (s) => {
 
 export function InputPage() {
   const navigate = useNavigate()
-  const [urls, setUrls] = useState({ repo: '', demo: '', doc: '' })
+  const [urls, setUrls] = useState({ paper: '', src1: '', src2: '' })
   const [length, setLength] = useState('60')
-  const [audience, setAudience] = useState('judges')
+  const [audience, setAudience] = useState('conference')
   const [touched, setTouched] = useState(false)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -128,8 +128,8 @@ export function InputPage() {
                   value={audience}
                   onChange={setAudience}
                   options={[
-                    { value: 'judges', label: 'Judges' },
-                    { value: 'investors', label: 'Investors' },
+                    { value: 'conference', label: 'Conference' },
+                    { value: 'committee', label: 'Committee' },
                   ]}
                 />
               </div>
@@ -142,7 +142,7 @@ export function InputPage() {
               disabled={busy}
               className="mt-2 rounded-full bg-wine px-6 py-3.5 font-medium text-paper shadow-[0_1px_0_rgb(255_255_255/.25)_inset] transition hover:bg-[#65242f] active:translate-y-px disabled:opacity-60"
             >
-              {busy ? 'Wrapping…' : 'Wrap it'}
+              {busy ? 'Checking…' : 'Check my paper'}
             </button>
           </div>
         </form>
