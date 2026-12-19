@@ -2,7 +2,7 @@
 // Never call agents from here.
 import { MOCK_JOB_ID, mockEvents, mockJob } from './mock'
 
-const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false'
+export const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false'
 // Dev: '/api' is proxied to the job store (vite.config.js).
 // Production build: set VITE_API_URL to the deployed job store, e.g. https://present-api.onrender.com
 const BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '')
@@ -12,7 +12,7 @@ async function request(path, options) {
     headers: { 'Content-Type': 'application/json' },
     ...options,
   })
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
+  if (!res.ok) throw Object.assign(new Error(`${res.status} ${res.statusText}`), { status: res.status })
   return res.json()
 }
 
@@ -68,8 +68,13 @@ export function normalizeJob(raw, events = []) {
 }
 
 /** GET /jobs/{id} -> status, script, claims, scores, audio URL */
+const notFound = () => Object.assign(new Error('Job not found'), { status: 404 })
+
 export async function getJob(id) {
-  if (USE_MOCK) return mockJob()
+  if (USE_MOCK) {
+    if (id !== MOCK_JOB_ID) throw notFound()
+    return mockJob()
+  }
   const [job, events] = await Promise.all([
     request(`/jobs/${encodeURIComponent(id)}`),
     getEvents(id).catch(() => []),
@@ -79,7 +84,10 @@ export async function getJob(id) {
 
 /** GET /jobs/{id}/events -> [{ agent, message, ts }] */
 export async function getEvents(id) {
-  if (USE_MOCK) return mockEvents()
+  if (USE_MOCK) {
+    if (id !== MOCK_JOB_ID) throw notFound()
+    return mockEvents()
+  }
   const res = await request(`/jobs/${encodeURIComponent(id)}/events`)
   return Array.isArray(res) ? res : (res.events ?? [])
 }

@@ -42,8 +42,11 @@ export function Intro() {
     }, finish)
     const skip = (e) => e.key !== 'Tab' && finish()
     addEventListener('keydown', skip)
+    // Safety net: never block the page for more than 5 s, whatever the scene does.
+    const safety = setTimeout(finish, 5000)
     return () => {
       cancelled = true
+      clearTimeout(safety)
       removeEventListener('keydown', skip)
     }
   }, [phase])

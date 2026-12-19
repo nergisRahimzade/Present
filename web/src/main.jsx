@@ -5,6 +5,7 @@ import './index.css'
 import { Intro } from './intro/Intro'
 import { InputPage } from './pages/InputPage'
 import { ResultsPage } from './pages/ResultsPage'
+import { NotFound } from './components/Shell'
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
@@ -13,6 +14,7 @@ createRoot(document.getElementById('root')).render(
       <Routes>
         <Route path="/" element={<InputPage />} />
         <Route path="/jobs/:id" element={<ResultsPage />} />
+        <Route path="*" element={<NotFound />} />
       </Routes>
     </BrowserRouter>
   </StrictMode>,

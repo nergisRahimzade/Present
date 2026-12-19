@@ -5,10 +5,10 @@ import { AnglePanel } from '../components/AnglePanel'
 import { Bow } from '../components/Bow'
 import { AudioCard, CreditsCard } from '../components/Panels'
 import { PaperCheckPanel, QAPanel, SlidesPanel } from '../components/PaperPanels'
-import { Shell } from '../components/Shell'
+import { NotFound, Shell } from '../components/Shell'
 import { ReadmeVsCodePanel, RejectedEvidencePanel } from '../components/VerifierPanels'
 import { VerdictBadge } from '../components/VerdictBadge'
-import { getEvents, getJob } from '../lib/api'
+import { USE_MOCK, getEvents, getJob } from '../lib/api'
 import { usePoll } from '../lib/usePoll'
 import { AGENT_INFO } from '../lib/verdicts'
 
@@ -38,6 +38,11 @@ function JobResults({ id }) {
   const [openClaim, setOpenClaim] = useState(null)
 
   const j = job.data
+  if (job.error?.status === 404) {
+    return USE_MOCK
+      ? <NotFound title="This job doesn’t exist (demo mode)" detail="Demo mode only has one sample job. Start from the home page to see it." />
+      : <NotFound title="Job not found" detail={`There is no job with the id ${id}.`} />
+  }
   if (job.error && !j) {
     return (
       <Shell>
@@ -62,7 +67,7 @@ function JobResults({ id }) {
             Gift {j.job_id} · {j.length_sec / 60} min · for {j.audience}
             {j.angle && ` · ${j.angle} angle`}
           </p>
-          <h1 className="mt-2 font-sketch text-5xl leading-none font-bold sm:text-6xl">
+          <h1 className="mt-2 font-sketch text-5xl leading-none font-normal sm:text-6xl">
             {{ done: 'Unwrapped.', failed: 'This gift didn\u2019t make it.' }[j.status] ?? 'Wrapping your talk…'}
           </h1>
         </div>
@@ -164,7 +169,7 @@ function JobResults({ id }) {
             <SlidesPanel outputs={j.outputs} jobDone={finished} />
             <QAPanel outputs={j.outputs} jobDone={finished} />
           </div>
-          <AnglePanel vote={j.angle_vote} angle={j.angle} />
+          {j.angle_vote && <AnglePanel vote={j.angle_vote} angle={j.angle} />}
           <div className="grid gap-6 md:grid-cols-2">
             <ReadmeVsCodePanel claims={j.claims} onOpen={setOpenClaim} />
             <RejectedEvidencePanel count={j.rejected_evidence} quotes={j.rejected_quotes} />
