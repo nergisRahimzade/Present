@@ -55,7 +55,7 @@ app.mount("/audio", StaticFiles(directory=AUDIO_DIR), name="audio")
 class NewJob(BaseModel):
     urls: list[str] = Field(min_length=1, max_length=3)
     length_sec: Literal[60, 180] = 60
-    audience: Literal["judges", "investors"] = "judges"
+    audience: Literal["conference", "committee", "judges", "investors"] = "conference"
     # "formal" | "informal" | "custom:<who to sound like>"; None: picked from the audience
     tone: str | None = Field(default=None, max_length=140)
 

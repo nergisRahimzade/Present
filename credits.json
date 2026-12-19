@@ -1,4 +1,4 @@
 [
-  {"agent": "TTS agent (TBD)", "creator": "creator TBD", "role": "Reads the final script aloud"},
-  {"agent": "Persona voter (TBD)", "creator": "creator TBD", "role": "Votes on the pitch angle (add-on)"}
+  {"agent": "Mock Judge", "creator": "tasos (built by AVemmos)", "role": "Asks the five hard Q&A questions", "address": "agent1qdw78f0jpgdnpnn9tvw2mcnw9mrt52s6cvhcttx6c87nvdpk75xcc8dychu"},
+  {"agent": "Santa's Slides", "creator": "seller TBD (copy from SUBLET listing)", "role": "Makes the .pptx deck from the verified script", "address": "agent1qw5543f00ffvsqfqd27fm8tlx7lfhcdn5xu9954w7sglaefm2z2aktfgmpc"}
 ]
