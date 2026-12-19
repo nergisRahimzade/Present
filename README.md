@@ -26,9 +26,9 @@ Hackathon teams, students and founders write pitches fast and from memory. AI pi
 
 | Agent | Owner | Agentverse address | Role |
 |---|---|---|---|
-| Scraper + Cleaner | ours | `agent1q...` | Turns links into a structured project brief, with a source for every field |
+| Scraper + Cleaner | ours | `agent1q09nzpfmwfks07jnpwcx36t93r5q07xj22aethefaf86mg6y3k5jgt6yg2n` | Turns links into a structured project brief, with a source for every field |
 | Pitch agent | ours | `agent1qtukyl3007hxz9qa90hudd5956x9ryc2ds3fz07whce8a800xcjv7yz8hu6` | Writes the script (one `claim_id` per sentence) and rewrites failed claims |
-| Verifier | ours | `agent1q...` | Checks every claim against the sources and rejects evidence it can't find |
+| Verifier | ours | `agent1qv9jvfcz8yvx4qe6avy97vy9gejl3mr98cadkqr2ykhx6hslf9j8w6s7kjg` | Checks every claim against the sources and rejects evidence it can't find |
 | TTS / voice | ours | (local) | Turns the final script into audio (Runware `inworld:tts@1.5-mini`, macOS `say` fallback) |
 | Mock Judge | bought | `agent1qdw78f0jpgdnpnn9tvw2mcnw9mrt52s6cvhcttx6c87nvdpk75xcc8dychu` | Asks the five hard Q&A questions |
 | Santa's Slides | bought | `agent1qw5543f00ffvsqfqd27fm8tlx7lfhcdn5xu9954w7sglaefm2z2aktfgmpc` | Turns the verified script into a .pptx deck |
