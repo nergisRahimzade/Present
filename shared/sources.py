@@ -58,6 +58,17 @@ async def fetch_github(client: httpx.AsyncClient, owner: str, repo: str) -> list
     return out
 
 
+async def fetch_gist(client: httpx.AsyncClient, gist_id: str, url: str) -> list[tuple[str, str]]:
+    """A gist's description and files."""
+    resp = await client.get(f"https://api.github.com/gists/{gist_id}", headers=_gh_headers(),
+                            follow_redirects=True)
+    resp.raise_for_status()
+    gist = resp.json()
+    parts = [gist.get("description") or ""]
+    parts += [f"[{name}]\n{f.get('content') or ''}" for name, f in gist["files"].items()]
+    return [(url, "\n\n".join(p for p in parts if p.strip()))]
+
+
 def pdf_text(data: bytes) -> str:
     """Text of a PDF, up to MAX_SOURCE_CHARS, with words split across lines rejoined."""
     from pypdf import PdfReader  # only needed for PDFs; not in every agent's venv
@@ -152,7 +163,9 @@ async def fetch_url(client: httpx.AsyncClient, url: str) -> list[tuple[str, str]
     anything else is fetched as a page or PDF."""
     parts = urlparse(url)
     bits = [b for b in parts.path.split("/") if b]
-    if parts.netloc.endswith("github.com") and len(bits) >= 2:
+    if parts.netloc.lower() == "gist.github.com" and len(bits) >= 2:
+        return await fetch_gist(client, bits[1], url)
+    if parts.netloc.lower() in {"github.com", "www.github.com"} and len(bits) >= 2:
         return await fetch_github(client, bits[0], bits[1].removesuffix(".git"))
     arxiv = parts.netloc.lower() in {"arxiv.org", "www.arxiv.org"}
     if arxiv and len(bits) >= 2 and bits[0] == "abs":
