@@ -23,6 +23,10 @@ from shared import llm
 TONES = ("formal", "informal")
 ANGLES = ("technical", "impact", "market")
 MAX_SENTENCES = {60: 8, 180: 20}
+# Prompt budget. Paper briefs from the Scraper run 7-8k characters (title, abstract,
+# method and results first, then features and tech), so the brief gets 12k.
+BRIEF_CHARS = 12000
+SOURCE_CHARS = 8000
 
 VOICE = {
     "formal": {
@@ -332,7 +336,8 @@ async def llm_script(
     prompt = (
         f"Write a spoken pitch of at most {n} sentences.\n{style_prompt(tone, audience, angle)}\n"
         'Reply as JSON: {"sentences": ["...", "..."]}\n\n'
-        f"BRIEF:\n{json.dumps(brief)[:4000]}\n\nSOURCES:\n{context[:8000]}"
+        f"BRIEF:\n{json.dumps(brief, ensure_ascii=False)[:BRIEF_CHARS]}"
+        f"\n\nSOURCES:\n{context[:SOURCE_CHARS]}"
     )
     return await _write(prompt, tone, n)
 
