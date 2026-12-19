@@ -62,3 +62,16 @@ def test_americanize_spelling() -> None:
     )
     assert pc.americanize("Emphasis stays.") == "Emphasis stays."
     assert "American English" in pc.style_prompt("informal")
+
+
+async def test_long_paper_brief_reaches_the_prompt(monkeypatch) -> None:
+    seen = {}
+
+    async def fake_chat_json(messages, **kw):
+        seen["prompt"] = messages[0]["content"]
+        return {"sentences": ["One."]}
+
+    monkeypatch.setattr(pc.llm, "chat_json", fake_chat_json)
+    brief = {"title": "x" * 7500, "tech": [{"value": "TECH_AT_THE_END"}]}
+    await pc.llm_script(brief, [], 8, "technical", "formal")
+    assert "TECH_AT_THE_END" in seen["prompt"]
