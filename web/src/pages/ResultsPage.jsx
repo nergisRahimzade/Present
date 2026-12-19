@@ -62,7 +62,7 @@ function JobResults({ id }) {
             Gift {j.job_id} · {j.length_sec / 60} min · for {j.audience}
             {j.angle && ` · ${j.angle} angle`}
           </p>
-          <h1 className="mt-2 font-hand text-6xl leading-none font-semibold">
+          <h1 className="mt-2 font-sketch text-5xl leading-none font-bold sm:text-6xl">
             {{ done: 'Unwrapped.', failed: 'This gift didn\u2019t make it.' }[j.status] ?? 'Wrapping your talk…'}
           </h1>
         </div>
