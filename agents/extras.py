@@ -1,0 +1,105 @@
+"""Q&A prep (Mock Judge) and a slide deck (Santa's Slides), both bought agents.
+
+The TTS agent runs run_extras() once the script is verified, alongside the audio, and
+marks the job done afterwards. Saved outputs (the website's panels read them):
+
+    judge_questions  JSON list of 5 strings    or  judge_error
+    slides_url       link to the .pptx         or  slides_outline (text)  or  slides_error
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+
+from shared import jobstore
+
+NAME = "tts"  # the step these calls belong to in the live view
+TIMEOUT_SEC = 60
+JUDGE_ERROR = "Q&A prep unavailable"
+SLIDES_ERROR = "Slides unavailable"
+
+
+def _value(brief: dict, *keys: str) -> str:
+    for k in keys:
+        v = (brief.get(k) or {}).get("value")
+        if v:
+            return " ".join(str(v).split())
+    return ""
+
+
+def judge_prompt(brief: dict) -> str:
+    """Plain text only: Mock Judge can't open links."""
+    title = _value(brief, "title", "name")
+    summary = _value(brief, "abstract", "summary", "problem")
+    summary = " ".join(re.split(r"(?<=[.!?])\s+", summary)[:3])
+    text = re.sub(r"https?://\S+", "", f"{title}. {summary}")
+    return f"all five: {' '.join(text.split())}"
+
+
+def parse_questions(text: str) -> list[str]:
+    """The 5 questions numbered 1. to 5.; [] if they aren't all there."""
+    found: dict[int, str] = {}
+    parts = re.split(r"(?m)^[ \t>*_#]*([1-5])[.)][ \t*_]*", text)
+    for number, body in zip(parts[1::2], parts[2::2]):
+        # a question ends at a blank line; what follows is a comment or a sign-off
+        body = re.split(r"\n\s*\n", body.strip())[0]
+        question = " ".join(body.replace("**", "").split()).strip("*_ ")
+        if question:
+            found.setdefault(int(number), question)
+    return [found[n] for n in range(1, 6)] if len(found) == 5 else []
+
+
+def pptx_link(uris: list[str]) -> str | None:
+    return next((u for u in uris if re.search(r"\.pptx(?:$|[?#])", u, re.IGNORECASE)), None)
+
+
+async def _save(job_id: str, kind: str, value: str) -> None:
+    await jobstore.put(job_id, "outputs", {"kind": kind, "value": value})
+
+
+async def _judge(ctx, chat, job_id: str) -> None:
+    try:
+        brief = await jobstore.get(job_id, "brief") or {}
+        reply = await chat.ask(ctx, "JUDGE", judge_prompt(brief), timeout=TIMEOUT_SEC)
+        questions = parse_questions(reply.text) if reply else []
+    except Exception:
+        ctx.logger.exception("Mock Judge failed")
+        questions = []
+    if questions:
+        await _save(job_id, "judge_questions", json.dumps(questions))
+        await jobstore.event(job_id, NAME, "Q&A questions from Mock Judge")
+    else:
+        await _save(job_id, "judge_error", JUDGE_ERROR)
+        await jobstore.event(job_id, NAME, JUDGE_ERROR, level="warning")
+
+
+async def _slides(ctx, chat, job_id: str) -> None:
+    kind, value = "slides_error", SLIDES_ERROR
+    try:
+        script = (await jobstore.get(job_id, "scripts"))[-1]
+        text = " ".join(s["text"] for s in script["sentences"])
+        reply = await chat.ask(
+            ctx, "SLIDES", f"{text} style: paper, slides: 6, for: researchers, no snow",
+            timeout=TIMEOUT_SEC)
+        # normally an attachment; some replies only write the link in the text
+        link = pptx_link(reply.uris + re.findall(r"https?://[^\s<>()\"']+", reply.text)
+                         ) if reply else None
+        if link:
+            kind, value = "slides_url", link
+        elif reply and reply.text.strip():
+            kind, value = "slides_outline", reply.text.strip()
+    except Exception:
+        ctx.logger.exception("Santa's Slides failed")
+    await _save(job_id, kind, value)
+    if kind == "slides_error":
+        await jobstore.event(job_id, NAME, SLIDES_ERROR, level="warning")
+    else:
+        what = "Slide deck" if kind == "slides_url" else "Slide outline"
+        await jobstore.event(job_id, NAME, f"{what} from Santa's Slides")
+
+
+async def run_extras(ctx, chat, job_id: str) -> None:
+    """Ask both agents at once. Each saves its result or its error; neither stops the job."""
+    await asyncio.gather(_judge(ctx, chat, job_id), _slides(ctx, chat, job_id))

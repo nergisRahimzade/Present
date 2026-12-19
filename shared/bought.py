@@ -6,6 +6,8 @@ swapped without code changes:
     TTS_AGENT_ADDRESS      voice for the final script        fallback: macOS `say`
     PERSONA_AGENT_ADDRESS  audience angle vote (add-on)      fallback: "technical"
     SOURCE_AGENT_ADDRESS   reads pages our scraper can't     fallback: skip the link
+    JUDGE_AGENT_ADDRESS    5 questions for Q&A prep          fallback: judge_error
+    SLIDES_AGENT_ADDRESS   a .pptx deck from the script      fallback: slides_error
 
 Usage inside an agent module:
 
@@ -39,7 +41,8 @@ from uagents_core.contrib.protocols.chat import (
 from shared.config import AGENT_MODE, local_peers
 
 ENV = {"TTS": "TTS_AGENT_ADDRESS", "PERSONA": "PERSONA_AGENT_ADDRESS",
-       "SOURCE": "SOURCE_AGENT_ADDRESS"}
+       "SOURCE": "SOURCE_AGENT_ADDRESS", "JUDGE": "JUDGE_AGENT_ADDRESS",
+       "SLIDES": "SLIDES_AGENT_ADDRESS"}
 
 
 def address(kind: str) -> str:
