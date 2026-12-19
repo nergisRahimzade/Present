@@ -11,7 +11,7 @@ export const AGENT_INFO = {
   scraper: { name: 'Scraper + Cleaner', station: 'gathers' },
   pitch: { name: 'Pitch agent', station: 'wraps' },
   verifier: { name: 'Verifier', station: 'checks' },
-  tts: { name: 'TTS (bought)', station: 'delivers' },
+  tts: { name: 'Voice + extras', station: 'delivers' },
 }
 
 AGENT_INFO.persona = { name: 'Persona voter (bought)', station: 'votes' }

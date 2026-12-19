@@ -19,6 +19,7 @@ export function usePoll(fetcher, ms = 1000, stop = neverStop) {
         if (stop(next)) return
       } catch (err) {
         if (alive) setError(err)
+        if (err?.status === 404) return // the job doesn't exist: stop polling
       }
       if (alive) timer = setTimeout(tick, ms)
     }

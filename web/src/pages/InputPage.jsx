@@ -65,17 +65,18 @@ export function InputPage() {
       <StarBorder leaving={leaving} />
       <div className="grid items-start gap-12 pt-6 lg:grid-cols-[1.1fr_1fr] lg:pt-16">
         <section className="pop-in">
-          <p className="label">Verified pitch workshop</p>
+          <p className="label">Verified talk workshop for researchers</p>
           <h1 className="mt-4 font-sketch text-5xl leading-[1.05] font-normal sm:text-6xl">
-            A pitch where every claim is{' '}
+            A paper talk where every claim is{' '}
             <span className="scribble"><SlotWord words={HERO_WORDS} className="text-wine" /></span>.
           </h1>
           <p className="mt-6 max-w-md text-lg leading-relaxed text-roast">
-            Paste your links. Our agents write the pitch, then check each sentence against your
-            sources and show you the quote behind it.
+            Paste your paper and a source or two. Our agents check the paper’s claims, write a
+            talk where every sentence is verified against the paper, then add slides and the
+            questions your audience will ask.
           </p>
           <ol className="mt-10 grid max-w-md gap-1 font-ui text-lg text-roast">
-            {['Gather: scrape your links into a brief', 'Wrap: write the script', 'Check: verify every claim, fix what fails'].map((s, i) => (
+            {['Paper check: test its key claims against your sources', 'Verified talk: a script checked line by line, with audio', 'Slides & Q&A: a deck and five hard questions'].map((s, i) => (
               <li key={s} className="grid gap-1">
                 <span className="flex gap-3">
                   <span className="text-mocha">0{i + 1}</span>

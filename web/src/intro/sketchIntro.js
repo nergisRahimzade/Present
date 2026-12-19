@@ -386,8 +386,12 @@ function drawFx(t, seed) {
 // ---------------- Loop ----------------
 let speed = 1, clock = 0, last = 0, live = false, marked = false, done = false
 const stepped = true, frozen = false
+// The intro is timed by the wall clock from mount. The animation clock used to advance
+// at most 50 ms per frame, so on slow frames (or while present.glb loaded) it ran far
+// behind real time and onDone came 18+ s late.
+const mountedAt = performance.now()
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000)
+  const dt = last ? Math.min(0.25, (now - last) / 1000) : 0
   last = now
   if (!frozen) clock += dt * speed
   // Intro poses are sampled at 12 fps for a drawn, on-twos feel.
@@ -419,7 +423,7 @@ function frame(now) {
   drawFx(tq, seed)
   if (tq > 2.1 && !marked) { marked = true; onMark?.() }
   if (clock > 2.6 && !live) { live = true; canvas.classList.add('live') }
-  if (clock > holdUntil && !done) { done = true; onDone?.() }
+  if ((clock > holdUntil || (now - mountedAt) / 1000 > holdUntil + 1) && !done) { done = true; onDone?.() }
   renderer.render(scene, camera)
   raf = requestAnimationFrame(frame)
 }
