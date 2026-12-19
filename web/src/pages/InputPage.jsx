@@ -66,7 +66,7 @@ export function InputPage() {
       <div className="grid items-start gap-12 pt-6 lg:grid-cols-[1.1fr_1fr] lg:pt-16">
         <section className="pop-in">
           <p className="label">Verified pitch workshop</p>
-          <h1 className="mt-4 font-sketch text-5xl leading-[1.05] font-bold sm:text-6xl">
+          <h1 className="mt-4 font-sketch text-5xl leading-[1.05] font-normal sm:text-6xl">
             A pitch where every claim is{' '}
             <span className="scribble"><SlotWord words={HERO_WORDS} className="text-wine" /></span>.
           </h1>
@@ -74,7 +74,7 @@ export function InputPage() {
             Paste your links. Our agents write the pitch, then check each sentence against your
             sources and show you the quote behind it.
           </p>
-          <ol className="mt-10 grid max-w-md gap-1 font-ui text-base text-roast">
+          <ol className="mt-10 grid max-w-md gap-1 font-ui text-lg text-roast">
             {['Gather: scrape your links into a brief', 'Wrap: write the script', 'Check: verify every claim, fix what fails'].map((s, i) => (
               <li key={s} className="grid gap-1">
                 <span className="flex gap-3">
@@ -104,7 +104,7 @@ export function InputPage() {
               const err = touched && fieldError(f)
               return (
                 <label key={f.key} className="grid gap-1.5">
-                  <span className="flex justify-between font-ui text-[0.95rem]">
+                  <span className="flex justify-between font-ui text-[1.05rem]">
                     {f.label}
                     {err && <span className="font-mono text-xs text-v-contradicted">{err}</span>}
                   </span>
@@ -125,7 +125,7 @@ export function InputPage() {
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="grid gap-1.5">
-                <span className="font-ui text-[0.95rem]">Box size (Pitch length)</span>
+                <span className="font-ui text-[1.05rem]">Box size (Pitch length)</span>
                 <Segmented
                   name="length"
                   value={length}
@@ -137,7 +137,7 @@ export function InputPage() {
                 />
               </div>
               <div className="grid gap-1.5">
-                <span className="font-ui text-[0.95rem]">For</span>
+                <span className="font-ui text-[1.05rem]">For</span>
                 <Segmented
                   name="audience"
                   value={audience}
@@ -155,7 +155,7 @@ export function InputPage() {
             <button
               type="submit"
               disabled={busy}
-              className="pen-btn mt-2 rounded-full bg-wine px-6 py-3.5 font-ui text-lg text-paper shadow-[0_1px_0_rgb(255_255_255/.25)_inset] transition hover:bg-[#65242f] active:translate-y-px disabled:opacity-60"
+              className="pen-btn mt-2 rounded-full bg-wine px-6 py-3.5 font-ui text-xl text-paper shadow-[0_1px_0_rgb(255_255_255/.25)_inset] transition hover:bg-[#65242f] active:translate-y-px disabled:opacity-60"
             >
               {busy ? 'Wrapping…' : 'Wrap it'}
             </button>

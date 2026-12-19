@@ -19,7 +19,7 @@ export function Segmented({ name, value, onChange, options }) {
               onChange={() => onChange(opt.value)}
               className="sr-only"
             />
-            <span className="block font-ui text-[0.95rem]">{opt.label}</span>
+            <span className="block font-ui text-[1.05rem]">{opt.label}</span>
             {opt.sub && <span className="block font-mono text-[0.6875rem] text-mocha">{opt.sub}</span>}
           </label>
         )

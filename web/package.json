@@ -12,10 +12,9 @@
   "dependencies": {
     "@fontsource-variable/caveat": "^5.3.1",
     "@fontsource-variable/fraunces": "^5.3.2",
-    "@fontsource/architects-daughter": "^5.3.1",
-    "@fontsource/cabin-sketch": "^5.3.1",
     "@fontsource/ibm-plex-mono": "^5.3.2",
     "@fontsource/ibm-plex-sans": "^5.3.1",
+    "@fontsource/patrick-hand": "^5.3.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.8",

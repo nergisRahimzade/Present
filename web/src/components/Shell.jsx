@@ -6,7 +6,7 @@ export function Shell({ children, right }) {
       <header className="flex items-center justify-between py-6">
         <Link to="/" className="group flex items-center gap-2.5">
           <img src="/gift.svg" alt="" data-intro-logo className="size-8 transition-transform group-hover:-rotate-6" />
-          <span data-intro-word className="font-sketch text-3xl leading-none font-bold">Present</span>
+          <span data-intro-word className="font-sketch text-3xl leading-none font-normal">Present</span>
         </Link>
         {right}
       </header>
