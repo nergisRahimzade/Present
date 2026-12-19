@@ -1,3 +1,4 @@
+import { SectionTitle } from './SectionTitle'
 import { VerdictBadge } from './VerdictBadge'
 
 // Job store outputs may arrive as JSON strings; parse defensively.
@@ -22,7 +23,7 @@ export function PaperCheckPanel({ outputs = {}, jobDone }) {
   const note = outputs.paper_check_note
   return (
     <section className="card pop-in p-6">
-      <h2 className="label">Paper check</h2>
+      <SectionTitle title="Paper check" sub="Your paper’s key claims, checked against the sources you linked." />
       {note && <Waiting>{note}</Waiting>}
       {Array.isArray(claims) && claims.length > 0 ? (
         <ul className="mt-4 grid gap-3">
@@ -54,7 +55,7 @@ export function SlidesPanel({ outputs = {}, jobDone }) {
   const error = outputs.slides_error
   return (
     <section className="card pop-in p-6">
-      <h2 className="label">Slides · Santa’s Slides</h2>
+      <SectionTitle title="Slides" sub="A ready-made deck from your verified script, by Santa’s Slides." />
       {url && (
         <a href={url} target="_blank" rel="noreferrer" className="mt-4 inline-block rounded-full bg-wine px-5 py-2.5 text-sm font-medium text-paper hover:bg-[#65242f]">
           Download the deck (.pptx)
@@ -76,7 +77,7 @@ export function QAPanel({ outputs = {}, jobDone }) {
   const error = outputs.judge_error
   return (
     <section className="card pop-in p-6">
-      <h2 className="label">Q&amp;A prep · Mock Judge</h2>
+      <SectionTitle title="Q&amp;A prep" sub="Five hard questions your audience is likely to ask, from Mock Judge." />
       {Array.isArray(qs) && qs.length > 0 ? (
         <ol className="mt-4 grid list-decimal gap-2 pl-5 text-sm">
           {qs.map((q, i) => <li key={i}>{q}</li>)}

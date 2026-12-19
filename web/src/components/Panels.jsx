@@ -1,3 +1,4 @@
+import { SectionTitle } from './SectionTitle'
 import { useEffect, useState } from 'react'
 
 /**
@@ -25,7 +26,7 @@ export function AudioCard({ url, duration, target, error, script, jobDone }) {
 
   return (
     <section className="card pop-in p-6">
-      <h2 className="label">Audio</h2>
+      <SectionTitle title="Audio" sub="Your verified script, read aloud." />
       {error && (
         <p className="mt-4 rounded-lg border border-v-contradicted/30 bg-v-contradicted/5 px-3 py-2 text-sm text-v-contradicted">
           Voice agent failed: {error}. Your verified script is still below.
@@ -55,7 +56,7 @@ export function AudioCard({ url, duration, target, error, script, jobDone }) {
 export function CreditsCard({ credits }) {
   return (
     <section className="card pop-in p-6">
-      <h2 className="label">Credits</h2>
+      <SectionTitle title="Credits" sub="The agents behind this result, and who built them." />
       <ul className="mt-4 grid gap-3 text-sm">
         {credits.map((c) => (
           <li key={c.agent} className="well px-3.5 py-2.5">
