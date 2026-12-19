@@ -19,14 +19,10 @@ const Waiting = ({ children }) => <p className="mt-4 text-sm text-roast">{childr
 
 export function PaperCheckPanel({ outputs = {}, jobDone }) {
   const claims = parse(outputs.paper_claims)
-  const score = outputs.paper_score != null ? Number(parse(outputs.paper_score)) : null
   const note = outputs.paper_check_note
   return (
     <section className="card pop-in p-6">
-      <div className="flex items-baseline justify-between">
-        <h2 className="label">Paper check</h2>
-        {score != null && !Number.isNaN(score) && <span className="label">{Math.round(score * 100)}% supported</span>}
-      </div>
+      <h2 className="label">Paper check</h2>
       {note && <Waiting>{note}</Waiting>}
       {Array.isArray(claims) && claims.length > 0 ? (
         <ul className="mt-4 grid gap-3">

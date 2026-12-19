@@ -62,7 +62,7 @@ function JobResults({ id }) {
             {j.angle && ` · ${j.angle} angle`}
           </p>
           <h1 className="mt-2 font-hand text-6xl leading-none font-semibold">
-            {{ done: 'Unwrapped.', failed: 'This gift didn\u2019t make it.' }[j.status] ?? 'Checking your paper…'}
+            {{ done: 'Unwrapped.', failed: 'This gift didn\u2019t make it.' }[j.status] ?? 'Wrapping your talk…'}
           </h1>
         </div>
       </div>

@@ -27,17 +27,18 @@ Hackathon teams, students and founders write pitches fast and from memory. AI pi
 | Agent | Owner | Agentverse address | Role |
 |---|---|---|---|
 | Scraper + Cleaner | ours | `agent1q...` | Turns links into a structured project brief, with a source for every field |
-| Pitch agent | ours | `agent1q...` | Writes the script (one `claim_id` per sentence) and rewrites failed claims |
+| Pitch agent | ours | `agent1qtukyl3007hxz9qa90hudd5956x9ryc2ds3fz07whce8a800xcjv7yz8hu6` | Writes the script (one `claim_id` per sentence) and rewrites failed claims |
 | Verifier | ours | `agent1q...` | Checks every claim against the sources and rejects evidence it can't find |
-| TTS / voice | bought | `agent1q...` | Turns the final script into audio |
-| Persona voter (add-on) | bought | `agent1q...` | Votes on the pitch angle |
+| TTS / voice | ours | (local) | Turns the final script into audio (Runware `inworld:tts@1.5-mini`, macOS `say` fallback) |
+| Mock Judge | bought | `agent1qdw78f0jpgdnpnn9tvw2mcnw9mrt52s6cvhcttx6c87nvdpk75xcc8dychu` | Asks the five hard Q&A questions |
+| Santa's Slides | bought | `agent1qw5543f00ffvsqfqd27fm8tlx7lfhcdn5xu9954w7sglaefm2z2aktfgmpc` | Turns the verified script into a .pptx deck |
 
 ### Credits (bought agents)
 
 | Agent | Creator | What it does in our pipeline |
 |---|---|---|
-| _TTS agent name_ | _creator_ | Produces the pitch audio |
-| _Persona agent name_ | _creator_ | Proposes and votes on the audience angle |
+| [Mock Judge](https://agentverse.ai/agents/details/agent1qdw78f0jpgdnpnn9tvw2mcnw9mrt52s6cvhcttx6c87nvdpk75xcc8dychu/profile) | tasos (built by AVemmos) | Five hard audience questions for Q&A prep, from the paper title and summary |
+| [Santa's Slides](https://agentverse.ai/agents/details/agent1qw5543f00ffvsqfqd27fm8tlx7lfhcdn5xu9954w7sglaefm2z2aktfgmpc/profile) | _seller from SUBLET listing_ | A 6-slide research deck with speaker notes, made from the verified script |
 
 ---
 
@@ -191,6 +192,8 @@ cp .env.example .env
 | `GITHUB_TOKEN` | README and dependency files |
 | `JOBSTORE_URL` | Default `http://localhost:8000` |
 | `SCRAPER_SEED`, `PITCH_SEED`, `VERIFIER_SEED`, `TTS_SEED` | Seeds that keep each agent's address the same across restarts |
+| `JUDGE_AGENT_ADDRESS` | Mock Judge (bought): Q&A questions |
+| `SLIDES_AGENT_ADDRESS` | Santa's Slides (bought): .pptx deck |
 | `TTS_AGENT_ADDRESS` | Address of the bought TTS agent |
 | `PERSONA_AGENT_ADDRESS` | Address of the bought persona agent (optional) |
 | `SOURCE_AGENT_ADDRESS` | Bought agent that reads pages we can't scrape (optional) |

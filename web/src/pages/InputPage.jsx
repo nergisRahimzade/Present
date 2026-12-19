@@ -142,7 +142,7 @@ export function InputPage() {
               disabled={busy}
               className="mt-2 rounded-full bg-wine px-6 py-3.5 font-medium text-paper shadow-[0_1px_0_rgb(255_255_255/.25)_inset] transition hover:bg-[#65242f] active:translate-y-px disabled:opacity-60"
             >
-              {busy ? 'Checking…' : 'Check my paper'}
+              {busy ? 'Wrapping…' : 'Wrap it'}
             </button>
           </div>
         </form>
