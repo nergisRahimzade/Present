@@ -2,6 +2,9 @@
 
 DraftReady v1 -> verify every sentence -> FixRequest(failed claim ids) or Verified
 DraftReady v2 -> verify only sentences whose text changed -> Verified (never a 2nd fix)
+DraftReady v1 also starts the paper check (paper_check): up to 8 of the paper's own key
+claims, checked against the other links only -> outputs paper_claims, paper_score or
+paper_check_note. It never fails the job.
 
 With an LLM key, agents/verifier/pipeline.py runs the five layers (see
 docs/VERIFIER_AUDIT.md and VERIFIER_SPEC). Without a key, the rule-based
@@ -14,6 +17,8 @@ Coby's ASI:One chat template lives separately in agents/verifier/agent.py.
 
 from __future__ import annotations
 
+import asyncio
+import json
 import re
 
 from rapidfuzz import fuzz
@@ -79,7 +84,24 @@ chat = BoughtChat(agent, on_user=_verify_chat)
 STOP = set("""a an and are as at be by for from has have in is it its of on or our that the
 this to was we with will can your you they their these those which who what how offers built
 project tool kind most""".split())
-NUM = re.compile(r"\d+(?:[.,]\d+)?")
+NUM = re.compile(r"\d+(?:[.,]\d+)*")
+JUDGE_VERDICTS = {"supported", "contradicted", "not_enough_info"}
+
+
+def _numbers(text: str) -> set[float]:
+    """Digits in a text as values, so "1,000" and "1000" or "28.4" and "28.40" match.
+    Number words ("one", "two") are left out: "one of the best" is not a number claim."""
+    out = set()
+    for n in NUM.findall(text):
+        try:
+            out.add(float(n.replace(",", "")))
+        except ValueError:  # "1.2.3" (a version) is not one number
+            continue
+    return out
+
+
+def _fmt(numbers: set[float]) -> str:
+    return ", ".join(f"{n:g}" for n in sorted(numbers))
 
 
 def _words(text: str) -> set[str]:
@@ -123,17 +145,25 @@ async def verify_one(claim_id: str, text: str, version: int, chunks: list[dict])
     if not chunk:
         return {**result, "verdict": "not_enough_info", "quote": None,
                 "reasoning": "No source text mentions this"}
+    missing = _numbers(text) - _numbers(chunk["text"])
     if llm.available():
         j = await judge_llm(text, chunk["text"])
         q = (j.get("quote") or "").strip()
+        verdict = j.get("verdict")
+        verdict = verdict if verdict in JUDGE_VERDICTS else "not_enough_info"
+        why = j.get("reasoning", "")
         if q and fuzz.partial_ratio(q, chunk["text"]) < 90:  # quote must really exist
             return {**result, "verdict": "unverifiable", "quote": q,
                     "reasoning": "Judge quote not found in source"}
-        return {**result, "verdict": j.get("verdict", "not_enough_info"), "quote": q,
-                "reasoning": j.get("reasoning", "")}
-    nums_claim, nums_src = set(NUM.findall(text)), set(NUM.findall(chunk["text"]))
-    if cov >= 0.6 and nums_claim - nums_src:
-        verdict, why = "contradicted", f"Numbers {sorted(nums_claim - nums_src)} not in source"
+        if verdict == "supported" and not q:  # a verdict with nothing to show for it
+            return {**result, "verdict": "unverifiable", "quote": "",
+                    "reasoning": "Judge said supported but quoted nothing from the source"}
+        if verdict == "supported" and missing:  # the judge missed a wrong number
+            return {**result, "verdict": "contradicted", "quote": q,
+                    "reasoning": f"Numbers {_fmt(missing)} are not in the source. {why}".strip()}
+        return {**result, "verdict": verdict, "quote": q, "reasoning": why}
+    if cov >= 0.6 and missing:
+        verdict, why = "contradicted", f"Numbers {_fmt(missing)} not in source"
     elif cov >= 0.6:
         verdict, why = "supported", f"{cov:.0%} of the claim's key words are in the source"
     else:
@@ -166,8 +196,163 @@ async def verify_rule_based(job_id: str, version: int) -> tuple[list[str], float
     return failed, score
 
 
+# --- Paper check: the paper's own key claims, checked against the other links ---
+PAPER_MAX_CLAIMS = 8
+PAPER_CONCURRENCY = 4
+PAPER_TEXT_CHARS = 12_000  # what the claim extractor reads; keeps the one LLM call fast
+NO_SOURCES_NOTE = "Add a cited paper or dataset link to check the paper's claims"
+_ARXIV_ID = re.compile(r"\d{4}\.\d{4,5}")
+_FINDING = re.compile(r"\d|\b(we (show|find|propose|introduce|present)|outperform|achiev|"
+                      r"improv|state[- ]of[- ]the[- ]art|reduc|increas)", re.I)
+PAPER_PROMPT = (
+    "Below is text from a research paper. List up to {n} key claims a reader would want "
+    "checked against the paper's sources: main results, numbers, comparisons with other "
+    "work, what the method or dataset is. Rules: one claim per item, one sentence each; "
+    "make each claim stand alone (name the method or dataset, never 'we', 'it' or 'this "
+    "paper'); keep every number exactly as written; skip background, related work and "
+    "future work. Reply as JSON: {{\"claims\": [\"...\"]}}\n\nPAPER:\n{text}"
+)
+
+
+def _norm_url(url: str) -> str:
+    url = re.sub(r"^https?://(www\.)?", "", (url or "").strip().lower()).rstrip("/")
+    return url.removesuffix(".git")
+
+
+def _belongs(chunk_url: str, url: str) -> bool:
+    """Is this chunk from that link? GitHub chunks carry file URLs under the repo URL, and
+    arXiv abs / html / pdf links of one paper share its id."""
+    c, u = _norm_url(chunk_url), _norm_url(url)
+    if not u:
+        return False
+    if c == u or c.startswith(u + "/"):
+        return True
+    a, b = _ARXIV_ID.search(c), _ARXIV_ID.search(u)
+    return bool(a and b and a.group() == b.group() and "arxiv" in c and "arxiv" in u)
+
+
+def split_paper(brief: dict, chunks: list[dict]) -> tuple[list[dict], list[str], list[dict]]:
+    """(paper chunks, source links, source chunks). The paper is brief["paper_url"], else
+    the first link; every other link is a source."""
+    urls = [u for u in brief.get("urls") or [] if u]
+    paper_url = brief.get("paper_url") or (urls[0] if urls else "")
+    sources = [u for u in urls if not _belongs(u, paper_url)]
+    paper = [c for c in chunks if _belongs(c.get("url", ""), paper_url)]
+    other = [c for c in chunks if c not in paper and any(_belongs(c.get("url", ""), u)
+                                                         for u in sources)]
+    return paper, sources, other
+
+
+def _paper_text(brief: dict, paper: list[dict]) -> str:
+    """The abstract and results chunks if the Scraper marked them, else the paper from the
+    start, cut to PAPER_TEXT_CHARS."""
+    marked = {f.get("chunk_id") for k, f in brief.items()
+              if k in ("abstract", "results") and isinstance(f, dict)}
+    picked = [c for c in paper if c["chunk_id"] in marked] or paper
+    return "\n\n".join(c["text"] for c in picked)[:PAPER_TEXT_CHARS]
+
+
+def _clean_claims(raw) -> list[str]:
+    items = raw.get("claims", []) if isinstance(raw, dict) else raw
+    out: list[str] = []
+    for item in items if isinstance(items, list) else []:
+        text = item.get("claim") or item.get("text") if isinstance(item, dict) else item
+        text = " ".join(str(text or "").split())
+        if len(text) >= 12 and text.lower() not in {c.lower() for c in out}:
+            out.append(text)
+    return out[:PAPER_MAX_CLAIMS]
+
+
+def claims_by_rule(text: str) -> list[str]:
+    """Keyless fallback: the paper's sentences that state a finding or a number."""
+    found = [s for s in _sentences(text) if 40 <= len(s) <= 300 and _FINDING.search(s)]
+    return _clean_claims(found)
+
+
+async def extract_paper_claims(job_id: str, text: str) -> list[str]:
+    """One LLM call; on any LLM failure the keyless rule takes over, so the check still runs."""
+    if llm.available():
+        try:
+            prompt = PAPER_PROMPT.format(n=PAPER_MAX_CLAIMS, text=text)
+            return _clean_claims(await llm.chat_json([{"role": "user", "content": prompt}],
+                                                     temperature=0))
+        except Exception as exc:
+            await jobstore.event(job_id, NAME, f"Paper claim extraction fell back to rules "
+                                               f"({type(exc).__name__})", "warning")
+    return claims_by_rule(text)
+
+
+async def check_paper_claim(i: int, claim: str, sources: list[dict],
+                            sem: asyncio.Semaphore) -> dict:
+    """One claim against the source chunks. Any error becomes an unverifiable verdict."""
+    url_of = {c["chunk_id"]: c.get("url") for c in sources}
+    async with sem:
+        try:
+            r = await verify_one(f"paper-{i}", claim, 1, sources)
+        except Exception as exc:
+            return {"claim": claim, "verdict": "unverifiable", "quote": "", "source_url": None,
+                    "reasoning": f"The check failed ({type(exc).__name__}); try again"}
+    return {"claim": claim, "verdict": r["verdict"], "quote": r.get("quote") or "",
+            "source_url": url_of.get(r.get("chunk_id")), "reasoning": r.get("reasoning", "")}
+
+
+async def _paper_note(job_id: str, note: str) -> None:
+    await jobstore.put(job_id, "outputs", {"kind": "paper_check_note", "value": note})
+    await jobstore.event(job_id, NAME, f"Paper check skipped: {note}")
+
+
+async def paper_check(job_id: str) -> None:
+    """Pull up to 8 key claims from the paper, check each against the source links only,
+    and save paper_claims (JSON list) and paper_score, or paper_check_note. Never raises:
+    a paper check problem must not fail the job."""
+    try:
+        brief = await jobstore.get(job_id, "brief") or {}
+        chunks = await jobstore.get(job_id, "chunks") or []
+        paper, sources, source_chunks = split_paper(brief, chunks)
+        if not sources:
+            return await _paper_note(job_id, NO_SOURCES_NOTE)
+        if not paper:
+            return await _paper_note(job_id, "Couldn't read the paper, so its claims "
+                                             "weren't checked")
+        if not source_chunks:
+            return await _paper_note(job_id, "Couldn't read the source links, so the paper's "
+                                             "claims weren't checked")
+        claims = await extract_paper_claims(job_id, _paper_text(brief, paper))
+        if not claims:
+            return await _paper_note(job_id, "Found no checkable claims in the paper")
+        await jobstore.event(job_id, NAME, f"Checking {len(claims)} paper claims")
+        sem = asyncio.Semaphore(PAPER_CONCURRENCY)
+        results = await asyncio.gather(*(check_paper_claim(i, c, source_chunks, sem)
+                                         for i, c in enumerate(claims, 1)))
+        supported = sum(r["verdict"] == "supported" for r in results)
+        # The store keeps outputs as text, so the list goes in as JSON (JSON.parse on the page).
+        await jobstore.put(job_id, "outputs",
+                           {"kind": "paper_claims", "value": json.dumps(results)})
+        await jobstore.put(job_id, "outputs",
+                           {"kind": "paper_score", "value": f"{supported / len(results):.3f}"})
+        await jobstore.event(job_id, NAME, f"Paper check: {supported} of {len(results)} supported")
+    except Exception as exc:  # store hiccup etc.: report it, keep the job going
+        try:
+            await jobstore.event(job_id, NAME, f"Paper check failed: {type(exc).__name__}: {exc}",
+                                 "warning")
+        except Exception:
+            pass
+
+
+_paper_checked: set[str] = set()
+
+
 @agent.on_message(model=DraftReady)
 async def on_draft(ctx: Context, sender: str, msg: DraftReady):
+    """Version 1 also runs the paper check, alongside (never in the way of) the script check."""
+    if msg.version == 1 and msg.job_id not in _paper_checked:
+        _paper_checked.add(msg.job_id)
+        await asyncio.gather(paper_check(msg.job_id), verify_draft(ctx, msg))
+    else:
+        await verify_draft(ctx, msg)
+
+
+async def verify_draft(ctx: Context, msg: DraftReady) -> None:
     async def send_fix(failed: list[str]) -> None:
         await jobstore.send_next(ctx, "pitch", FixRequest(job_id=msg.job_id, failed_claim_ids=failed))
 
