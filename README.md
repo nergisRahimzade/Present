@@ -38,7 +38,7 @@ Hackathon teams, students and founders write pitches fast and from memory. AI pi
 | Agent | Creator | What it does in our pipeline |
 |---|---|---|
 | [Mock Judge](https://agentverse.ai/agents/details/agent1qdw78f0jpgdnpnn9tvw2mcnw9mrt52s6cvhcttx6c87nvdpk75xcc8dychu/profile) | tasos (built by AVemmos) | Five hard audience questions for Q&A prep, from the paper title and summary |
-| [Santa's Slides](https://agentverse.ai/agents/details/agent1qw5543f00ffvsqfqd27fm8tlx7lfhcdn5xu9954w7sglaefm2z2aktfgmpc/profile) | _seller from SUBLET listing_ | A 6-slide research deck with speaker notes, made from the verified script |
+| [Santa's Slides](https://agentverse.ai/agents/details/agent1qw5543f00ffvsqfqd27fm8tlx7lfhcdn5xu9954w7sglaefm2z2aktfgmpc/profile) | siddharthhtyagi | A 6-slide research deck with speaker notes, made from the verified script |
 
 ---
 
