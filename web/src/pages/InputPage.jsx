@@ -110,7 +110,7 @@ export function InputPage() {
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="grid gap-1.5">
-                <span className="text-sm font-medium">Box size</span>
+                <span className="text-sm font-medium">Box size (Pitch length)</span>
                 <Segmented
                   name="length"
                   value={length}
