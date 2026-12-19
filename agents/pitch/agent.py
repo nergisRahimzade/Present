@@ -186,7 +186,7 @@ def _voice_ctas(prefix: str, current: str | None) -> list[dict]:
 
 
 def mode_card(current: str | None) -> cards.Card:
-    now = pc.voice(current)["label"] if current else "automatic (formal for investors)"
+    now = pc.voice(current)["label"] if current else "automatic (formal for investors and research talks)"
     return cards.detail(
         "Pitch voice",
         rows={
@@ -221,7 +221,7 @@ def remix_card(tone: str) -> cards.Card:  # kept for tests / callers
 
 def _options(text: str) -> tuple[str, int]:
     low = text.lower()
-    audience = "investors" if "investor" in low else "judges"
+    audience = next((a for a in ("investors", "conference", "committee") if a[:-1] in low), "judges")
     length = 180 if any(k in low for k in ("3 min", "3-min", "three min", "180")) else 60
     return audience, length
 

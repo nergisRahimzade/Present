@@ -159,10 +159,10 @@ function JobResults({ id }) {
           {/* Source panel */}
           {claim && <SourcePanel claim={claim} source={j.sources[claim.chunk_id]} onClose={() => setOpenClaim(null)} />}
 
-          <PaperCheckPanel outputs={j.outputs} jobDone={j.status === 'done'} />
+          <PaperCheckPanel outputs={j.outputs} jobDone={finished} />
           <div className="grid gap-6 md:grid-cols-2">
-            <SlidesPanel outputs={j.outputs} jobDone={j.status === 'done'} />
-            <QAPanel outputs={j.outputs} jobDone={j.status === 'done'} />
+            <SlidesPanel outputs={j.outputs} jobDone={finished} />
+            <QAPanel outputs={j.outputs} jobDone={finished} />
           </div>
           <AnglePanel vote={j.angle_vote} angle={j.angle} />
           <div className="grid gap-6 md:grid-cols-2">
