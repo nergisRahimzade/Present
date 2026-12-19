@@ -1,3 +1,4 @@
+import { SectionTitle } from './SectionTitle'
 import { AGENT_INFO } from '../lib/verdicts'
 
 /** P2 add-on: three agents propose a pitch angle and vote; the winner goes to the Pitch agent. */
@@ -5,7 +6,7 @@ export function AnglePanel({ vote, angle }) {
   if (!vote) {
     return (
       <section className="card pop-in p-6">
-        <h2 className="label">How the agents decided</h2>
+        <SectionTitle title="How the agents decided" sub="Which angle the talk takes, and how each agent voted." />
         <p className="mt-4 text-sm text-roast">
           {angle ? `No vote this time, so the pitch used the default angle: ${angle}.` : 'The agents haven\u2019t voted on an angle yet.'}
         </p>
@@ -18,7 +19,7 @@ export function AnglePanel({ vote, angle }) {
   return (
     <section className="card pop-in p-6">
       <div className="flex items-baseline justify-between">
-        <h2 className="label">How the agents decided</h2>
+        <SectionTitle title="How the agents decided" sub="Which angle the talk takes, and how each agent voted." />
         <span className="font-mono text-xs text-[#8a6f3e]">
           winner: {vote.winner} ({tally(vote.winner)} of {vote.votes.length})
         </span>

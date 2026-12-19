@@ -13,6 +13,9 @@ seed: run one of the two. Voice and writer live in agents/pitch/pitchcraft.py.
 
 from __future__ import annotations
 
+import json
+import re
+
 from uagents import Context
 
 from agents.pitch import pitchcraft as pc
@@ -28,6 +31,90 @@ NAME = "pitch"
 chat = BoughtChat(agent, on_user=pipeline_reply)
 ANGLES = pc.ANGLES
 MAX_SENTENCES = pc.MAX_SENTENCES
+
+# Research audiences (paper talks). judges / investors keep Coby's prompts in pitchcraft.
+RESEARCH_AUDIENCES = {
+    "conference": "Audience: researchers at a conference talk. They know the field; be "
+    "precise and skip the basics.",
+    "committee": "Audience: a thesis or grant committee. They judge rigor: make the "
+    "contribution and its evidence explicit.",
+}
+RESEARCH_STRUCTURE = (
+    "Structure, in this order: (1) the problem the paper addresses and why it matters; "
+    "(2) the method; (3) the main result(s); (4) exactly one limitation the paper "
+    "states or that its results imply. "
+    "Numbers: use only numbers that appear verbatim in the BRIEF or SOURCES below. "
+    "Never round, convert, combine or estimate a number; if no number is given, "
+    "describe the result in words."
+)
+_NUM = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def is_research(audience: str | None) -> bool:
+    return (audience or "") in RESEARCH_AUDIENCES
+
+
+def research_tone(tone: str | None, audience: str) -> str:
+    """Coby's tones still apply; without one, research talks default to formal."""
+    return pc.resolve_tone(tone, "investors" if not (tone or "").strip() else audience)
+
+
+def _numbers(text: str) -> set[str]:
+    return {n.replace(",", "") for n in _NUM.findall(text or "")}
+
+
+def drop_unsourced_numbers(sentences: list[str], source_text: str) -> tuple[list[str], list[str]]:
+    """Remove sentences with a number the paper doesn't contain. Returns (kept, dropped)."""
+    allowed = _numbers(source_text)
+    kept, dropped = [], []
+    for s in sentences:
+        (kept if _numbers(s) <= allowed else dropped).append(s)
+    return kept, dropped
+
+
+def research_prompt(brief: dict, chunks: list[dict], n: int, tone: str, audience: str) -> str:
+    context = "\n\n".join(f"[{c['chunk_id']}] {c['text']}" for c in chunks[:12])
+    style = "\n".join([pc.voice(tone)["guide"], RESEARCH_AUDIENCES[audience],
+                       RESEARCH_STRUCTURE,
+                       pc.SHARED_RULES.format(banned=", ".join(pc.BANNED))])
+    return (f"Write a spoken talk about this research paper in at most {n} sentences.\n"
+            f"{style}\n"
+            'Reply as JSON: {"sentences": ["...", "..."]}\n\n'
+            f"BRIEF:\n{json.dumps(brief)[:4000]}\n\nSOURCES:\n{context[:8000]}")
+
+
+def _field(brief: dict, *keys: str) -> str:
+    for k in keys:
+        v = brief.get(k)
+        if isinstance(v, dict) and v.get("value"):
+            return str(v["value"]).strip()
+        if isinstance(v, list):
+            vals = [str(x.get("value") if isinstance(x, dict) else x) for x in v if x]
+            if vals:
+                return vals[0].strip()
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    return ""
+
+
+def research_stub(brief: dict) -> list[str]:
+    """Keyless draft for paper talks: problem, method, result, one limitation,
+    built only from brief text (so it has no number the paper doesn't)."""
+    title = _field(brief, "title", "name") or "This paper"
+    out = []
+    problem = _field(brief, "problem", "summary", "abstract")
+    if problem:
+        out.append(f"{title} addresses this problem: {problem.rstrip('.')}.")
+    method = _field(brief, "method", "features")
+    if method:
+        out.append(f"The method: {method.rstrip('.')}.")
+    result = _field(brief, "results", "findings", "tech")
+    if result:
+        out.append(f"The main result: {result.rstrip('.')}.")
+    limitation = _field(brief, "limitations", "limitation")
+    out.append(f"One limitation: {limitation.rstrip('.')}." if limitation else
+               "One limitation: the results hold only for the setting the paper tests.")
+    return out
 
 
 async def pick_angle(ctx: Context, job_id: str, brief: dict) -> str:
@@ -68,10 +155,26 @@ async def write_draft(ctx: Context, job_id: str) -> None:
     angle = await pick_angle(ctx, job_id, brief)
     chunks = await jobstore.get(job_id, "chunks")
     n = MAX_SENTENCES.get(brief.get("length_sec", 60), 8)
-    tone = pc.resolve_tone(brief.get("tone"), brief.get("audience", "judges"))
-    if llm.available():
+    audience = brief.get("audience", "judges")
+    if is_research(audience):
+        tone = research_tone(brief.get("tone"), audience)
+        if llm.available():
+            sentences = (await pc._sentences(research_prompt(brief, chunks, n, tone, audience),
+                                             tone))[:n]
+        else:
+            await jobstore.event(job_id, NAME, "No ASI_ONE_API_KEY: using the stub writer",
+                                 level="warning")
+            sentences = research_stub(brief)[:n]
+        source = json.dumps(brief) + " " + " ".join(c.get("text", "") for c in chunks)
+        sentences, dropped = drop_unsourced_numbers(sentences, source)
+        if dropped:
+            await jobstore.event(job_id, NAME, f"Dropped {len(dropped)} sentence(s) with a "
+                                 "number the paper doesn't contain", level="warning")
+    elif llm.available():
+        tone = pc.resolve_tone(brief.get("tone"), audience)
         sentences = await pc.llm_script(brief, chunks, n, angle, tone)
     else:
+        tone = pc.resolve_tone(brief.get("tone"), audience)
         await jobstore.event(job_id, NAME, "No ASI_ONE_API_KEY: using the stub writer",
                              level="warning")
         sentences = pc.stub_script(brief, tone)[:n]

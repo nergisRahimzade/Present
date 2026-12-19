@@ -2,10 +2,15 @@
 
 Verified -> final script -> audio file served by the job store at /audio/.
 
-First asks the bought Agentverse TTS agent at TTS_AGENT_ADDRESS (chat
-protocol; any audio link it replies with is used). If that is unset, times out
-or returns no link, falls back to macOS's built-in `say`. If audio fails
-entirely, the job still finishes with the verified script and a warning.
+Voice: Runware TTS (inworld:tts@1.5-mini, MP3) with RUNWARE_API_KEY and
+RUNWARE_VOICE (default Olivia); on any error, audio_error says why and macOS
+`say` is the fallback. If TTS_AGENT_ADDRESS is set, that bought TTS agent is
+used instead of Runware. If audio fails entirely, the job still finishes and
+the website reads the script with the browser's voice.
+
+At the same time, Person A's run_extras (agents/extras.py) asks Santa's Slides
+and Mock Judge. The job is marked done only after audio and extras have saved
+their outputs or errors.
 
 Run from the repo root:  python -m agents.tts_agent
 """
@@ -14,15 +19,20 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
+import logging
+import os
 import re
 import shutil
 import struct
 import wave
 
 import httpx
+from uuid import uuid4
+
 from uagents import Context
 
-from shared import jobstore
+from shared import bought, jobstore
 from shared.bought import BoughtChat
 from shared.config import AUDIO_DIR, make_agent
 from shared.messages import Verified
@@ -31,6 +41,7 @@ agent = make_agent("tts")
 NAME = "tts"
 chat = BoughtChat(agent)
 URL = re.compile(r"https?://\S+")
+log = logging.getLogger("tts")
 
 
 async def say_to_file(text: str, path) -> None:
@@ -139,37 +150,169 @@ async def fallback_audio(job_id: str, text: str) -> dict:
             "audio_duration_sec": secs}
 
 
+# --------------------------------------------------------------------------- #
+# Runware TTS (main voice), macOS `say` as the fallback
+# --------------------------------------------------------------------------- #
+
+RUNWARE_URL = "https://api.runware.ai/v1"
+RUNWARE_MODEL = "inworld:tts@1.5-mini"
+RUNWARE_MIN, RUNWARE_MAX = 2, 2000  # characters per request
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+_logged_raw = False
+
+
+def split_for_tts(text: str, limit: int = 1900) -> list[str]:
+    """Join sentences into parts of at most `limit` characters, cutting only at
+    sentence ends. A single sentence longer than `limit` is cut at word breaks."""
+    parts: list[str] = []
+    cur = ""
+    for sent in (x.strip() for x in _SENTENCE_END.split(text or "")):
+        if not sent:
+            continue
+        while len(sent) > limit:  # very long sentence: cut at the last space
+            cut = sent.rfind(" ", 0, limit)
+            cut = cut if cut > 0 else limit
+            if cur:
+                parts.append(cur)
+                cur = ""
+            parts.append(sent[:cut].strip())
+            sent = sent[cut:].strip()
+        if cur and len(cur) + 1 + len(sent) > limit:
+            parts.append(cur)
+            cur = sent
+        else:
+            cur = f"{cur} {sent}" if cur else sent
+    if cur:
+        parts.append(cur)
+    return [p for p in parts if len(p) >= RUNWARE_MIN]
+
+
+async def runware_tts(text: str) -> bytes:
+    """One Runware audioInference task per part, all sent at once; the MP3s are
+    downloaded and joined in the original order (MP3 frames play back to back)."""
+    global _logged_raw
+    key = os.getenv("RUNWARE_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("RUNWARE_API_KEY is not set")
+    voice = os.getenv("RUNWARE_VOICE", "").strip() or "Olivia"
+    parts = split_for_tts(text)
+    if not parts:
+        raise RuntimeError("no text to speak")
+    headers = {"Authorization": f"Bearer {key}"}
+    async with httpx.AsyncClient(timeout=60, follow_redirects=True) as client:
+        async def one(part: str) -> bytes:
+            global _logged_raw
+            task = {"taskType": "audioInference", "taskUUID": str(uuid4()),
+                    "model": RUNWARE_MODEL, "outputType": "URL", "outputFormat": "MP3",
+                    "speech": {"text": part, "voice": voice}}
+            r = await client.post(RUNWARE_URL, json=[task], headers=headers)
+            body = r.json() if r.headers.get("content-type", "").startswith(
+                "application/json") else {"raw": r.text[:500]}
+            if not _logged_raw:
+                _logged_raw = True
+                log.info(f"Runware first raw response: {json.dumps(body)[:2000]}")
+            if r.status_code >= 400 or body.get("errors"):
+                raise RuntimeError(f"Runware HTTP {r.status_code}: "
+                                   f"{json.dumps(body.get('errors') or body)[:300]}")
+            url = body["data"][0]["audioURL"]
+            audio = await client.get(url)
+            audio.raise_for_status()
+            if not looks_like_audio(audio.content[:16], audio.headers.get("content-type", "")):
+                raise RuntimeError("Runware audio URL did not return audio")
+            return audio.content
+
+        chunks = await asyncio.gather(*(one(p) for p in parts))
+    return b"".join(chunks)
+
+
+async def bought_audio(ctx: Context, job_id: str, text: str) -> dict | None:
+    """A bought TTS agent at TTS_AGENT_ADDRESS, if one is configured (it then takes
+    Runware's place). Returns outputs, or None to fall back to `say`."""
+    reply = await chat.ask(ctx, "TTS", text, timeout=60)
+    links = (reply.uris + URL.findall(reply.text)) if reply else []
+    for link in links:
+        if await link_ok(link):
+            await jobstore.event(job_id, NAME, "Audio from the bought TTS agent")
+            return {"audio_url": link, "audio_source": "bought"}
+    if reply is not None:
+        why = "a link that doesn't play" if links else "no audio link"
+        await jobstore.event(job_id, NAME, f"Bought TTS agent sent {why}; using `say`",
+                             level="warning")
+    return None
+
+
+async def make_audio(ctx: Context, job_id: str, text: str) -> dict:
+    """Outputs for the job: Runware first (or the bought TTS agent, when
+    TTS_AGENT_ADDRESS is set), then `say`. If Runware fails, audio_error says why;
+    the fallback's audio_url still plays if `say` works."""
+    out: dict = {}
+    if bought.address("TTS"):
+        got = await bought_audio(ctx, job_id, text)
+        if got:
+            return got
+        fb = await fallback_audio(job_id, text)
+        await jobstore.event(job_id, NAME, f"No audio: {fb['audio_error']}" if
+                             "audio_error" in fb else "Audio ready (fallback voice)",
+                             level="warning" if "audio_error" in fb else "info")
+        return fb
+    try:
+        mp3 = await runware_tts(text)
+        AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+        path = AUDIO_DIR / f"{job_id}.mp3"
+        path.write_bytes(mp3)
+        await jobstore.event(job_id, NAME, f"Audio from Runware ({len(mp3) // 1024} KB)")
+        return {"audio_url": f"/audio/{path.name}", "audio_source": "runware"}
+    except Exception as exc:
+        out["audio_error"] = f"Runware TTS failed: {type(exc).__name__}: {exc}"
+        await jobstore.event(job_id, NAME, f"{out['audio_error']}; using `say`",
+                             level="warning")
+    fb = await fallback_audio(job_id, text)
+    if "audio_error" in fb:
+        out["audio_error"] = f"{out['audio_error']}; fallback: {fb['audio_error']}"
+        await jobstore.event(job_id, NAME, f"No audio: {fb['audio_error']}", level="warning")
+    else:
+        out.update(fb)
+        await jobstore.event(job_id, NAME, "Audio ready (fallback voice)")
+    return out
+
+
+# Person A's bought-agent calls (Santa's Slides, Mock Judge). Until agents/extras.py
+# lands, a stub saves both errors so the website still shows every panel.
+try:
+    from agents.extras import run_extras  # type: ignore
+except ImportError:  # pragma: no cover - replaced when Person A pushes extras.py
+    async def run_extras(ctx, chat, job_id):
+        for kind in ("slides_error", "judge_error"):
+            await jobstore.put(job_id, "outputs",
+                               {"kind": kind, "value": "not available yet (extras not installed)"})
+
+
+async def _extras(ctx, job_id: str) -> None:
+    try:
+        await run_extras(ctx, chat, job_id)
+    except Exception as exc:  # extras never sink the job; their panels show the error
+        msg = f"{type(exc).__name__}: {exc}"
+        for kind in ("slides_error", "judge_error"):
+            await jobstore.put(job_id, "outputs", {"kind": kind, "value": msg})
+        await jobstore.event(job_id, NAME, f"Slides / Q&A failed: {msg}", level="warning")
+
+
 @agent.on_message(model=Verified)
 async def on_verified(ctx: Context, sender: str, msg: Verified):
+    """Audio and the bought extras run at the same time. The job is marked done only
+    after both have saved their outputs (or errors)."""
     job_id = msg.job_id
     try:
         await jobstore.status(job_id, "tts")
         scripts = await jobstore.get(job_id, "scripts")
         text = " ".join(s["text"] for s in scripts[-1]["sentences"])
-        reply = await chat.ask(ctx, "TTS", text, timeout=90)
-        links = (reply.uris + URL.findall(reply.text)) if reply else []
-        good = None
-        for link in links:
-            if await link_ok(link):
-                good = link
-                break
-        if good:
-            await jobstore.put(job_id, "outputs", {"kind": "audio_url", "value": good})
-            await jobstore.put(job_id, "outputs", {"kind": "audio_source", "value": "bought"})
-            await jobstore.event(job_id, NAME, "Audio from the bought TTS agent")
-        else:
-            if reply is not None:
-                why = "a link that doesn't play" if links else "no audio link"
-                await jobstore.event(job_id, NAME, f"Bought TTS agent sent {why}; using `say`",
-                                     level="warning")
-            out = await fallback_audio(job_id, text)
+
+        async def audio():
+            out = await make_audio(ctx, job_id, text)
             for kind, value in out.items():
                 await jobstore.put(job_id, "outputs", {"kind": kind, "value": value})
-            if "audio_error" in out:
-                await jobstore.event(job_id, NAME, f"No audio: {out['audio_error']}",
-                                     level="warning")
-            else:
-                await jobstore.event(job_id, NAME, "Audio ready (fallback voice)")
+
+        await asyncio.gather(audio(), _extras(ctx, job_id))
         await jobstore.status(job_id, "done")
     except Exception as exc:
         ctx.logger.exception("tts failed")

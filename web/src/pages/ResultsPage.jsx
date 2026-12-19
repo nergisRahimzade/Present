@@ -1,8 +1,10 @@
+import { SectionTitle } from '../components/SectionTitle'
 import { useCallback, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { AnglePanel } from '../components/AnglePanel'
 import { Bow } from '../components/Bow'
 import { AudioCard, CreditsCard } from '../components/Panels'
+import { PaperCheckPanel, QAPanel, SlidesPanel } from '../components/PaperPanels'
 import { Shell } from '../components/Shell'
 import { ReadmeVsCodePanel, RejectedEvidencePanel } from '../components/VerifierPanels'
 import { VerdictBadge } from '../components/VerdictBadge'
@@ -61,7 +63,7 @@ function JobResults({ id }) {
             {j.angle && ` · ${j.angle} angle`}
           </p>
           <h1 className="mt-2 font-hand text-6xl leading-none font-semibold">
-            {{ done: 'Unwrapped.', failed: 'This gift didn\u2019t make it.' }[j.status] ?? 'Wrapping your pitch…'}
+            {{ done: 'Unwrapped.', failed: 'This gift didn\u2019t make it.' }[j.status] ?? 'Wrapping your talk…'}
           </h1>
         </div>
       </div>
@@ -91,7 +93,7 @@ function JobResults({ id }) {
       <div className="mt-8 grid gap-6 lg:grid-cols-[18rem_1fr]">
         {/* Live agent view */}
         <aside className="card pop-in h-fit p-5">
-          <h2 className="label">The workshop</h2>
+          <SectionTitle title="The workshop" sub="Your agents at work: live status of each step." />
           <ul className="mt-4 grid gap-4">
             {j.agents.map((a) => (
               <li key={a.name} className="grid gap-1">
@@ -127,7 +129,7 @@ function JobResults({ id }) {
             <span className="ribbon-band" aria-hidden />
             <Bow className="absolute -top-3 right-8 h-7 w-12" />
             <div className="flex items-baseline justify-between">
-              <h2 className="label">Script {j.script && `v${j.script.version}`}</h2>
+              <SectionTitle title={`Your talk script${j.script ? ` (draft ${j.script.version})` : ''}`} sub="What you’ll say. Tap a badge to see the source behind each claim." />
               <span className="label">{j.claims.length} claims checked</span>
             </div>
             {!j.script ? (
@@ -157,6 +159,11 @@ function JobResults({ id }) {
           {/* Source panel */}
           {claim && <SourcePanel claim={claim} source={j.sources[claim.chunk_id]} onClose={() => setOpenClaim(null)} />}
 
+          <PaperCheckPanel outputs={j.outputs} jobDone={j.status === 'done'} />
+          <div className="grid gap-6 md:grid-cols-2">
+            <SlidesPanel outputs={j.outputs} jobDone={j.status === 'done'} />
+            <QAPanel outputs={j.outputs} jobDone={j.status === 'done'} />
+          </div>
           <AnglePanel vote={j.angle_vote} angle={j.angle} />
           <div className="grid gap-6 md:grid-cols-2">
             <ReadmeVsCodePanel claims={j.claims} onOpen={setOpenClaim} />
