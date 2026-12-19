@@ -130,7 +130,7 @@ def test_runware_request_shape_and_order(runware):
     auth, body = fake.requests[0]
     assert auth == "Bearer test-key"
     task = body[0]
-    assert task["taskType"] == "audioInference" and task["model"] == "inworld:tts@1.5-mini"
+    assert task["taskType"] == "audioInference" and task["model"] == "inworld:tts@2"
     assert task["outputType"] == "URL" and task["outputFormat"] == "MP3"
     assert task["speech"]["voice"] == "Olivia"
     # joined in the original order even though the first request finished last
