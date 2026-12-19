@@ -1,6 +1,8 @@
 @import 'tailwindcss';
 @import '@fontsource-variable/fraunces';
 @import '@fontsource-variable/caveat';
+@import '@fontsource/cabin-sketch/400.css';
+@import '@fontsource/cabin-sketch/700.css';
 @import '@fontsource/ibm-plex-sans/400.css';
 @import '@fontsource/ibm-plex-sans/500.css';
 @import '@fontsource/ibm-plex-sans/600.css';
@@ -15,6 +17,7 @@
 @theme {
   --font-display: 'Fraunces Variable', Georgia, serif;
   --font-hand: 'Caveat Variable', 'Bradley Hand', cursive; /* headings: handwritten, like the intro's pen */
+  --font-sketch: 'Cabin Sketch', 'Caveat Variable', cursive; /* main titles: sketched letters */
   --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
 

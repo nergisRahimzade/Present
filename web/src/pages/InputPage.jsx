@@ -66,7 +66,7 @@ export function InputPage() {
       <div className="grid items-start gap-12 pt-6 lg:grid-cols-[1.1fr_1fr] lg:pt-16">
         <section className="pop-in">
           <p className="label">Verified pitch workshop</p>
-          <h1 className="mt-4 font-hand text-6xl leading-[0.98] font-semibold sm:text-7xl">
+          <h1 className="mt-4 font-sketch text-5xl leading-[1.05] font-bold sm:text-6xl">
             A pitch where every claim is{' '}
             <SlotWord words={HERO_WORDS} className="text-wine" />.
           </h1>
