@@ -68,17 +68,26 @@ export function InputPage() {
           <p className="label">Verified pitch workshop</p>
           <h1 className="mt-4 font-sketch text-5xl leading-[1.05] font-bold sm:text-6xl">
             A pitch where every claim is{' '}
-            <SlotWord words={HERO_WORDS} className="text-wine" />.
+            <span className="scribble"><SlotWord words={HERO_WORDS} className="text-wine" /></span>.
           </h1>
           <p className="mt-6 max-w-md text-lg leading-relaxed text-roast">
             Paste your links. Our agents write the pitch, then check each sentence against your
             sources and show you the quote behind it.
           </p>
-          <ol className="mt-10 grid max-w-md gap-3 font-mono text-sm text-roast">
+          <ol className="mt-10 grid max-w-md gap-1 font-ui text-base text-roast">
             {['Gather: scrape your links into a brief', 'Wrap: write the script', 'Check: verify every claim, fix what fails'].map((s, i) => (
-              <li key={s} className="flex gap-3">
-                <span className="text-mocha">0{i + 1}</span>
-                {s}
+              <li key={s} className="grid gap-1">
+                <span className="flex gap-3">
+                  <span className="text-mocha">0{i + 1}</span>
+                  {s}
+                </span>
+                {i < 2 && (
+                  // Doodled arrow down to the next step.
+                  <svg aria-hidden viewBox="0 0 24 28" className="ml-1 h-6 w-5 text-gold" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M11 2c-3 6 4 9 1 15s-1 7 0 9" />
+                    <path d="M7 21c2 2 4 4 5 5 1-2 3-4 5-6" />
+                  </svg>
+                )}
               </li>
             ))}
           </ol>
@@ -95,7 +104,7 @@ export function InputPage() {
               const err = touched && fieldError(f)
               return (
                 <label key={f.key} className="grid gap-1.5">
-                  <span className="flex justify-between text-sm font-medium">
+                  <span className="flex justify-between font-ui text-[0.95rem]">
                     {f.label}
                     {err && <span className="font-mono text-xs text-v-contradicted">{err}</span>}
                   </span>
@@ -116,7 +125,7 @@ export function InputPage() {
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="grid gap-1.5">
-                <span className="text-sm font-medium">Box size (Pitch length)</span>
+                <span className="font-ui text-[0.95rem]">Box size (Pitch length)</span>
                 <Segmented
                   name="length"
                   value={length}
@@ -128,7 +137,7 @@ export function InputPage() {
                 />
               </div>
               <div className="grid gap-1.5">
-                <span className="text-sm font-medium">For</span>
+                <span className="font-ui text-[0.95rem]">For</span>
                 <Segmented
                   name="audience"
                   value={audience}
@@ -146,7 +155,7 @@ export function InputPage() {
             <button
               type="submit"
               disabled={busy}
-              className="mt-2 rounded-full bg-wine px-6 py-3.5 font-medium text-paper shadow-[0_1px_0_rgb(255_255_255/.25)_inset] transition hover:bg-[#65242f] active:translate-y-px disabled:opacity-60"
+              className="pen-btn mt-2 rounded-full bg-wine px-6 py-3.5 font-ui text-lg text-paper shadow-[0_1px_0_rgb(255_255_255/.25)_inset] transition hover:bg-[#65242f] active:translate-y-px disabled:opacity-60"
             >
               {busy ? 'Wrapping…' : 'Wrap it'}
             </button>

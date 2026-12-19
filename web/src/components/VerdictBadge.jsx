@@ -9,7 +9,7 @@ export function VerdictBadge({ verdict, onClick, active = false, withLabel = fal
       type={onClick ? 'button' : undefined}
       onClick={onClick}
       title={`${v.label}: ${v.hint}`}
-      className={`inline-flex h-6 items-center gap-1 rounded-full px-2 align-middle font-mono text-xs font-medium transition ${
+      className={`inline-flex h-6 items-center gap-1 rounded-full px-2 align-middle font-ui text-[0.8rem] transition ${
         onClick ? 'cursor-pointer hover:-translate-y-px' : ''
       } ${active ? 'ring-2 ring-offset-1 ring-offset-paper' : ''}`}
       style={{

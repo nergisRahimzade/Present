@@ -3,6 +3,7 @@
 @import '@fontsource-variable/caveat';
 @import '@fontsource/cabin-sketch/400.css';
 @import '@fontsource/cabin-sketch/700.css';
+@import '@fontsource/architects-daughter/400.css';
 @import '@fontsource/ibm-plex-sans/400.css';
 @import '@fontsource/ibm-plex-sans/500.css';
 @import '@fontsource/ibm-plex-sans/600.css';
@@ -18,6 +19,7 @@
   --font-display: 'Fraunces Variable', Georgia, serif;
   --font-hand: 'Caveat Variable', 'Bradley Hand', cursive; /* headings: handwritten, like the intro's pen */
   --font-sketch: 'Cabin Sketch', 'Caveat Variable', cursive; /* main titles: sketched letters */
+  --font-ui: 'Architects Daughter', 'IBM Plex Sans', cursive; /* labels, buttons, badges: drafting-table hand */
   --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
 
@@ -117,8 +119,8 @@
     box-shadow: inset 0 1px 2px rgb(43 33 27 / 0.08);
   }
   .label {
-    font-family: var(--font-mono);
-    font-size: 0.6875rem;
+    font-family: var(--font-ui);
+    font-size: 0.8rem;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--color-mocha);
@@ -263,3 +265,31 @@ html.intro-playing .pop-in { animation-play-state: paused; }
   .star-border .sb-pass-0 { opacity: 1; }
   .star-border.leaving { opacity: 0; transition: opacity 0.2s; }
 }
+
+/* Hand-drawn touches. */
+/* A second, slightly tilted pen pass around a button. */
+.pen-btn { position: relative; }
+.pen-btn::after {
+  content: '';
+  position: absolute;
+  inset: -4px -3px -3px -4px;
+  border: 1.5px solid var(--color-espresso);
+  border-radius: 999px;
+  transform: rotate(-0.7deg);
+  opacity: 0.55;
+  pointer-events: none;
+}
+/* Marker scribble under the hero's changing word. */
+.scribble { position: relative; display: inline-block; }
+.scribble::after {
+  content: '';
+  position: absolute;
+  left: -2%;
+  right: 4%;
+  bottom: -0.12em;
+  height: 0.32em;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 20' preserveAspectRatio='none'%3E%3Cpath d='M3 12 C 40 4, 80 16, 120 8 S 180 6, 197 10 M10 16 C 60 10, 120 17, 190 13' fill='none' stroke='%237a2e3a' stroke-width='3' stroke-linecap='round' opacity='.75'/%3E%3C/svg%3E") no-repeat center / 100% 100%;
+  animation: ink-in 0.9s ease-out 0.4s both;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) { .scribble::after { animation: none; } }
