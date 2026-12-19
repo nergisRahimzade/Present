@@ -27,7 +27,7 @@ export async function createJob({ urls, length_sec, audience }) {
   return res
 }
 
-const AGENTS = ['scraper', 'pitch', 'verifier', 'tts']
+const AGENTS = ['scraper', 'pitch', 'verifier']
 
 /**
  * Fills in anything the job store leaves out, so a partial response renders

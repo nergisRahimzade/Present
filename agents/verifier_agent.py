@@ -1,7 +1,8 @@
 """Verifier pipeline agent (uAgents wiring only; the logic is in agents/verifier/).
 
-DraftReady v1 -> verify every sentence -> FixRequest(failed claim ids) or Verified
-DraftReady v2 -> verify only sentences whose text changed -> Verified (never a 2nd fix)
+DraftReady v1 -> verify every sentence -> FixRequest(failed claim ids) or finish_job
+DraftReady v2 -> verify only sentences whose text changed -> finish_job (never a 2nd fix)
+finish_job asks the two bought agents (agents/extras.py), then marks the job done.
 DraftReady v1 also starts the paper check (paper_check): up to 8 of the paper's own key
 claims, checked against the other links only -> outputs paper_claims, paper_score or
 paper_check_note. It never fails the job.
@@ -24,6 +25,7 @@ import re
 from rapidfuzz import fuzz
 from uagents import Context
 
+from agents.extras import run_extras
 from agents.verifier import llm as verifier_llm
 from agents.verifier import pipeline
 from agents.verifier.models import Sentence
@@ -36,7 +38,7 @@ from shared import jobstore, llm
 from shared.bought import BoughtChat
 from shared.chat_entry import BADGE, HELP_VERIFIER, verify_reply
 from shared.config import make_agent
-from shared.messages import DraftReady, FixRequest, Verified
+from shared.messages import DraftReady, FixRequest
 from shared.sources import find_urls
 
 agent = make_agent("verifier")
@@ -339,15 +341,32 @@ async def paper_check(job_id: str) -> None:
             pass
 
 
-_paper_checked: set[str] = set()
+_paper_checks: dict[str, asyncio.Task] = {}
+PAPER_WAIT_SEC = 90
+AUDIO_NOTE = "Audio not included"
+
+
+async def finish_job(ctx: Context, job_id: str) -> None:
+    """The last step: slides and Q&A prep, then done. Whatever the bought agents do, the job
+    finishes. The website stops reading a done job, so the paper check gets to save first."""
+    results = await asyncio.gather(
+        run_extras(ctx, chat, job_id),
+        jobstore.put(job_id, "outputs", {"kind": "audio_error", "value": AUDIO_NOTE}),
+        return_exceptions=True)
+    for r in results:
+        if isinstance(r, Exception):
+            ctx.logger.error(f"finishing {job_id}: {type(r).__name__}: {r}")
+    if job_id in _paper_checks:
+        await asyncio.wait({_paper_checks[job_id]}, timeout=PAPER_WAIT_SEC)
+    await jobstore.status(job_id, "done")
 
 
 @agent.on_message(model=DraftReady)
 async def on_draft(ctx: Context, sender: str, msg: DraftReady):
     """Version 1 also runs the paper check, alongside (never in the way of) the script check."""
-    if msg.version == 1 and msg.job_id not in _paper_checked:
-        _paper_checked.add(msg.job_id)
-        await asyncio.gather(paper_check(msg.job_id), verify_draft(ctx, msg))
+    if msg.version == 1 and msg.job_id not in _paper_checks:
+        check = _paper_checks[msg.job_id] = asyncio.create_task(paper_check(msg.job_id))
+        await asyncio.gather(check, verify_draft(ctx, msg))
     else:
         await verify_draft(ctx, msg)
 
@@ -357,7 +376,7 @@ async def verify_draft(ctx: Context, msg: DraftReady) -> None:
         await jobstore.send_next(ctx, "pitch", FixRequest(job_id=msg.job_id, failed_claim_ids=failed))
 
     async def send_verified(score: float) -> None:
-        await jobstore.send_next(ctx, "tts", Verified(job_id=msg.job_id, score=score))
+        await finish_job(ctx, msg.job_id)
 
     try:
         if verifier_llm.available():

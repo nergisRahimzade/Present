@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 GOOD = {"SCRAPER_SEED": "test-seed-scraper-aaaaaaaa", "PITCH_SEED": "test-seed-pitch-bbbbbbbb",
-        "VERIFIER_SEED": "test-seed-verifier-cccccc", "TTS_SEED": "test-seed-tts-dddddddddd"}
+        "VERIFIER_SEED": "test-seed-verifier-cccccc"}
 
 
 def _check(**env):
@@ -28,13 +28,18 @@ def test_all_seeds_ok():
     assert out.count("agent1q") == 3
 
 
-def test_missing_tts_seed_is_reported():
+def test_missing_seed_is_reported():
+    code, out = _check(VERIFIER_SEED="")
+    assert code == 1 and "VERIFIER_SEED" in out, out
+
+
+def test_no_tts_seed_needed():
     code, out = _check(TTS_SEED="")
-    assert code == 1 and "TTS_SEED" in out, out
+    assert code == 0 and "TTS" not in out, out
 
 
-def test_tts_seed_equal_to_a_submitted_agent_is_refused():
-    code, out = _check(TTS_SEED=GOOD["PITCH_SEED"])
+def test_two_agents_with_the_same_seed_are_refused():
+    code, out = _check(VERIFIER_SEED=GOOD["PITCH_SEED"])
     assert code == 1 and "same seed" in out, out
 
 

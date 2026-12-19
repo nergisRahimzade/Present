@@ -62,7 +62,7 @@ async def test_studybuddy_end_to_end() -> None:
     messages = [m for _, m in store.events]
     for expected in ("Extracting claims from 2 sentences", "Found 4 claims", "Searching sources",
                      "Judging 4 claims", "Score 50% (2/4)", "Sent 2 claim(s) back to Pitch agent",
-                     "Re-verifying 1 rewritten sentence(s)", "Final score 100% — sent to TTS"):  # fmt: skip
+                     "Re-verifying 1 rewritten sentence(s)", "Final score 100%"):  # fmt: skip
         assert expected in messages, expected
 
 

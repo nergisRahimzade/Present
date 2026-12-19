@@ -1,7 +1,6 @@
 """Q&A prep (Mock Judge) and a slide deck (Santa's Slides), both bought agents.
 
-The TTS agent runs run_extras() once the script is verified, alongside the audio, and
-marks the job done afterwards. Saved outputs (the website's panels read them):
+The Verifier runs run_extras() once the script is verified, then marks the job done. Saved outputs (the website's panels read them):
 
     judge_questions  JSON list of 5 strings    or  judge_error
     slides_url       link to the .pptx         or  slides_outline (text)  or  slides_error
@@ -18,7 +17,7 @@ import re
 from shared import jobstore
 from shared.bought import BoughtError
 
-NAME = "tts"  # the step these calls belong to in the live view
+NAME = "verifier"  # the step these calls belong to in the live view
 TIMEOUT_SEC = 60
 
 
@@ -111,4 +110,8 @@ async def _slides(ctx, chat, job_id: str) -> None:
 
 async def run_extras(ctx, chat, job_id: str) -> None:
     """Ask both agents at once. Each saves its result or its error; neither stops the job."""
-    await asyncio.gather(_judge(ctx, chat, job_id), _slides(ctx, chat, job_id))
+    results = await asyncio.gather(_judge(ctx, chat, job_id), _slides(ctx, chat, job_id),
+                                   return_exceptions=True)
+    for r in results:  # only if the job store refused a write
+        if isinstance(r, Exception):
+            ctx.logger.error(f"extras for {job_id}: {type(r).__name__}: {r}")

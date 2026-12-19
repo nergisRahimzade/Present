@@ -4,8 +4,8 @@ Env vars the verifier reads:
 - here, at call time: LLM_PROVIDER, LLM_MODEL, LLM_API_KEY, EMBED_MODEL,
   EMBEDDING_API_KEY, GITHUB_TOKEN
 - in shared/config.py, for the whole pipeline: JOBSTORE_URL, VERIFIER_SEED,
-  VERIFIER_PORT, and the agent addresses (the Pitch and TTS agents are found by
-  their seeds, or by PITCH_AGENT_ADDRESS / TTS_AGENT_ADDRESS when set there)
+  VERIFIER_PORT, and the agent addresses (the Pitch agent is found by
+  its seed, or by PITCH_AGENT_ADDRESS when set there)
 """
 
 from __future__ import annotations

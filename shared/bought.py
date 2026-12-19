@@ -3,7 +3,6 @@
 Each bought agent is configured only by an address in .env, so it can be
 swapped without code changes:
 
-    TTS_AGENT_ADDRESS      voice for the final script        fallback: macOS `say`
     PERSONA_AGENT_ADDRESS  audience angle vote (add-on)      fallback: "technical"
     SOURCE_AGENT_ADDRESS   reads pages our scraper can't     fallback: skip the link
     JUDGE_AGENT_ADDRESS    5 questions for Q&A prep          fallback: judge_error
@@ -12,7 +11,7 @@ swapped without code changes:
 Usage inside an agent module:
 
     chat = BoughtChat(agent)               # once, at import time
-    reply = await chat.ask(ctx, "TTS", text, timeout=60)   # None -> use fallback
+    reply = await chat.ask(ctx, "PERSONA", text, timeout=60)   # None -> use fallback
 
 `ask` returns None (never raises) when the address is unset, when running in
 local mode, on timeout, or on any send error, so callers just fall back.

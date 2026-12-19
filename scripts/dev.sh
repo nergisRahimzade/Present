@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start the job store and the four pipeline agents. Ctrl-C stops them all.
+# Start the job store and the three pipeline agents. Ctrl-C stops them all.
 # Logs go to logs/<name>.log. Run from anywhere: scripts/dev.sh
 # PITCH_AGENT=hackkit scripts/dev.sh runs Coby's agents/pitch/agent.py (pipeline +
 # ASI:One chat as @coby-pitch) as the Pitch step instead of agents/pitch_agent.py.
@@ -12,7 +12,7 @@ cleanup() { kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; }
 trap cleanup EXIT INT TERM
 
 $PY -m uvicorn store.main:app --port "${STORE_PORT:-8000}" >logs/store.log 2>&1 & pids+=($!)
-for a in scraper pitch verifier tts; do
+for a in scraper pitch verifier; do
   if [ "$a" = pitch ] && [ "${PITCH_AGENT:-}" = hackkit ]; then
     agents/pitch/.venv/bin/python agents/pitch/agent.py >logs/pitch.log 2>&1 & pids+=($!)
     continue

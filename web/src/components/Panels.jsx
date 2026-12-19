@@ -29,7 +29,7 @@ export function AudioCard({ url, duration, target, error, script, jobDone }) {
       <SectionTitle title="Audio" sub="Your verified script, read aloud." />
       {error && (
         <p className="mt-4 rounded-lg border border-v-contradicted/30 bg-v-contradicted/5 px-3 py-2 text-sm text-v-contradicted">
-          Voice agent failed: {error}. Your verified script is still below.
+          {error}. Your verified script is still below.
         </p>
       )}
       {url && <audio controls src={url} className="mt-4 w-full" />}

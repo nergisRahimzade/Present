@@ -14,7 +14,7 @@ Response: `{ "job_id": str }` (required)
 ## `GET /jobs/{id}/events`
 
 A list (or `{ "events": [...] }`) of `{ agent, message, ts, level? }`.
-`agent` is `scraper | pitch | verifier | tts`. Set `level: "error"` on the event that
+`agent` is `scraper | pitch | verifier`. Set `level: "error"` on the event that
 reports a failure; the website then marks that agent as failed.
 
 ## `GET /jobs/{id}`

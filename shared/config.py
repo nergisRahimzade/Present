@@ -7,7 +7,7 @@ Two modes, chosen by AGENT_MODE in .env:
   uses its fallback.
 - "mailbox": agents run on this laptop but are reachable through Agentverse,
   so ASI:One can find them and bought agents can reply. Needs real
-  SCRAPER_SEED / PITCH_SEED / VERIFIER_SEED / TTS_SEED and AGENTVERSE_API_KEY.
+  SCRAPER_SEED / PITCH_SEED / VERIFIER_SEED and AGENTVERSE_API_KEY.
 """
 
 
@@ -55,7 +55,7 @@ AGENT_MODE = os.getenv("AGENT_MODE", "local").strip().lower()
 JOBSTORE_URL = os.getenv("JOBSTORE_URL", "http://localhost:8000").rstrip("/")
 AUDIO_DIR = Path(os.getenv("AUDIO_DIR", ROOT / "audio"))
 
-PORTS = {"scraper": 8001, "pitch": 8002, "verifier": 8003, "tts": 8004}
+PORTS = {"scraper": 8001, "pitch": 8002, "verifier": 8003}
 for _name in PORTS:
     PORTS[_name] = int(os.getenv(f"{_name.upper()}_PORT", PORTS[_name]))
 
@@ -71,8 +71,6 @@ PROFILES = {
     "verifier": ("Present Pitch Verifier", "present-verifier",
                  "Checks every claim in a pitch against the project's sources and returns a "
                  "verdict with the exact quote that backs it."),
-    "tts": ("Present Voice", "present-voice",
-            "Turns a verified pitch script into audio."),
 }
 
 
@@ -92,7 +90,7 @@ def seed_for(name: str) -> str:
     return f"present-local-dev-{name}-seed-do-not-use-on-agentverse"
 
 
-def check_unique_seeds(names=("scraper", "pitch", "verifier", "tts")) -> None:
+def check_unique_seeds(names=("scraper", "pitch", "verifier")) -> None:
     """Two agents with the same seed get the same address and steal each other's messages."""
     seen: dict[str, str] = {}
     for n in names:

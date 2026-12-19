@@ -216,7 +216,7 @@ def test_draft_v1_runs_the_paper_check_once(monkeypatch):
 
     monkeypatch.setattr(v, "paper_check", paper_check)
     monkeypatch.setattr(v, "verify_draft", verify_draft)
-    monkeypatch.setattr(v, "_paper_checked", set())
+    monkeypatch.setattr(v, "_paper_checks", {})
     for version in (1, 1, 2):  # duplicate v1, then the fixed draft
         asyncio.run(v.on_draft(None, "pitch", DraftReady(job_id="j9", version=version)))
     assert calls == {"paper": 1, "verify": 3}

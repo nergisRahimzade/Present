@@ -6,7 +6,7 @@ How the pipeline is wired, how to run it, and where each teammate's work plugs i
 
 ```bash
 .venv/bin/python tests/smoke_test.py   # full end-to-end check, no keys needed (~30 s)
-scripts/dev.sh                         # job store + 4 agents; logs in logs/
+scripts/dev.sh                         # job store + 3 agents; logs in logs/
 ```
 
 Job store API docs: http://localhost:8000/docs
@@ -24,9 +24,9 @@ POST /jobs ─► store ─REST /job─► scraper_agent ─BriefReady─► pit
 - Messages carry only `job_id` and small fields (`shared/messages.py`). Everything else is in the job store.
 - Any step that raises marks the job `failed` with `error = "<agent>: <reason>"` and an error event.
 - A link that can't be scraped is skipped with a warning; the job fails only if no link works.
-- If audio fails, the job still ends `done` with the verified script and a warning.
+- The Verifier ends the job: it asks the bought agents, saves `audio_error` ("Audio not included") and sets `done`, even if both fail.
 
-Job `status` goes: `created → scraping → writing → verifying → fixing → verifying → tts → done` (or `failed`).
+Job `status` goes: `created → scraping → writing → verifying → fixing → verifying → verified → done` (or `failed`).
 
 ## Files
 
@@ -38,7 +38,7 @@ Job `status` goes: `created → scraping → writing → verifying → fixing �
 | `shared/llm.py` | ASI:One client (`chat`, `chat_json`); `available()` is false without a key |
 | `shared/bought.py` | Chat-protocol client for bought agents with timeout + fallback |
 | `store/main.py`, `store/db.py` | FastAPI + SQLite job store |
-| `agents/{scraper,pitch,verifier,tts}_agent.py` | Pipeline agents (uAgents) |
+| `agents/{scraper,pitch,verifier}_agent.py` | Pipeline agents (uAgents) |
 | `agents/{scraper,pitch,verifier}/agent.py` | Coby's ASI:One chat agents (fetch-hackkit), untouched |
 | `scripts/dev.sh` | Starts everything |
 | `scripts/register_agents.py` | One-command Agentverse registration |
@@ -57,7 +57,6 @@ Set an address in `.env` to use one; leave it empty for the fallback. They only 
 
 | Variable | Used by | Sent | Expected reply | Fallback |
 |---|---|---|---|---|
-| `TTS_AGENT_ADDRESS` | tts_agent | the final script text | a message with an audio link | macOS `say` → `/audio/<job>.wav` |
 | `PERSONA_AGENT_ADDRESS` | pitch_agent | a vote request | one of technical / impact / market | `technical` |
 | `SOURCE_AGENT_ADDRESS` | scraper_agent | "read this URL" for pages we can't scrape | the page text | skip the link |
 
@@ -65,7 +64,7 @@ Set an address in `.env` to use one; leave it empty for the fallback. They only 
 
 ## Register on Agentverse
 
-1. Fill `AGENTVERSE_API_KEY`, `SCRAPER_SEED`, `PITCH_SEED`, `VERIFIER_SEED`, `TTS_SEED` in `.env`.
+1. Fill `AGENTVERSE_API_KEY`, `SCRAPER_SEED`, `PITCH_SEED`, `VERIFIER_SEED` in `.env`.
 2. `.venv/bin/python scripts/register_agents.py --check` (shows handles and addresses)
 3. `.venv/bin/python scripts/register_agents.py`
 4. Set `AGENT_MODE=mailbox` and run `scripts/dev.sh`. The agents reconnect at startup.

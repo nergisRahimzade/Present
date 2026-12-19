@@ -20,7 +20,7 @@ The Scraper uses `GLASSER_API_KEY` to find code/dataset links, with one paid sea
 https://glasser.ai. Without it the Scraper still starts, and each job gets a "Glasser skipped" warning.
 
 `scripts/start_server.sh` runs a supervisor (`scripts/run_server.py`):
-- the job store only starts once all four agents pass the uAgents readiness probe for their own
+- the job store only starts once all three agents pass the uAgents readiness probe for their own
   address (`HEAD /submit` → `x-uagents-status: ready`; a 503 or any other answer is not ready); if one exits or isn't
   ready within `READY_TIMEOUT_SEC` (60 s), the deploy fails instead of looking healthy;
 - `/health` returns `{"ok": true, "agents": {...}}` only while every agent passes that probe, and 503 otherwise;
@@ -32,9 +32,8 @@ needs the header `X-Jobstore-Token`. The agents send it automatically. The websi
 `POST /jobs` and GETs, which stay open. Set the same token anywhere agents run outside this container.
 
 Notes:
-- SQLite and audio files live on the container disk and are wiped on redeploy. Fine for the demo.
+- The SQLite file lives on the container disk and is wiped on redeploy. Fine for the demo.
 - Render's free tier sleeps after 15 min idle; the first request then takes ~1 min. Open `/health` before the demo.
-- No macOS `say` on Linux: audio comes from the bought TTS agent if set, otherwise the website uses the browser voice (`audio_error` is set).
 
 ## 2. Website: point it at the backend
 
@@ -54,7 +53,7 @@ under Coby's Agentverse account as **mailbox** agents. Two ways to serve them:
 
 **A. Mailbox from the backend container (recommended).** Set on the backend service:
 `AGENT_MODE=mailbox`, `SCRAPER_SEED`, `PITCH_SEED`, `VERIFIER_SEED` (Coby's three seeds),
-`TTS_SEED` (any new secret phrase), Coby's `AGENTVERSE_API_KEY`, and the handles explicitly:
+Coby's `AGENTVERSE_API_KEY`, and the handles explicitly:
 
 ```
 SCRAPER_HANDLE=winterhack-scraper

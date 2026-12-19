@@ -1,6 +1,6 @@
 """Supervisor for the one-container backend (used by scripts/start_server.sh).
 
-1. Starts the four pipeline agents.
+1. Starts the three pipeline agents.
 0. On a public deploy (RENDER or PUBLIC_DEPLOY=1 set) refuses to start without
    JOBSTORE_TOKEN, so the job store's internal write routes are never left open.
 2. Waits until each one passes the uAgents readiness probe for its own address
@@ -29,7 +29,7 @@ from shared.config import PORTS  # noqa: E402
 from shared.readiness import agent_ready  # noqa: E402
 
 PY = os.getenv("PYTHON", sys.executable)
-AGENTS = ["scraper", "pitch", "verifier", "tts"]
+AGENTS = ["scraper", "pitch", "verifier"]
 procs: dict[str, subprocess.Popen] = {}
 
 

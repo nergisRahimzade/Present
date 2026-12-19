@@ -22,7 +22,7 @@ You get back:
 | Panel | What's in it |
 |---|---|
 | **Paper check** | Up to 8 of the paper's key claims, each with a verdict badge and the quote from your sources behind it |
-| **Talk script** | Every sentence verified against the paper, the score before and after one fix pass, and the audio |
+| **Talk script** | Every sentence verified against the paper, and the score before and after one fix pass |
 | **Slides** | A deck made from the verified script by Santa's Slides (bought agent) |
 | **Q&A prep** | Five hard questions from Mock Judge (bought agent) |
 | **Credits** | The bought agents and who made them |
@@ -38,7 +38,6 @@ If a bought agent is slow or down, its panel shows a message and every other pan
 | Scraper (`@winterhack-scraper`) | ours | `agent1q09nzpfmwfks07jnpwcx36t93r5q07xj22aethefaf86mg6y3k5jgt6yg2n` | Reads the paper (HTML or PDF) and the sources into a brief, with a source for every field |
 | Pitch (`@coby-pitch`) | ours | `agent1qtukyl3007hxz9qa90hudd5956x9ryc2ds3fz07whce8a800xcjv7yz8hu6` | Writes the talk (problem, method, main result, one limitation) and rewrites failed sentences once |
 | Verifier (`@coby-verifier`) | ours | `agent1qv9jvfcz8yvx4qe6avy97vy9gejl3mr98cadkqr2ykhx6hslf9j8w6s7kjg` | Checks the paper's claims against the sources and every script sentence against the paper |
-| TTS / voice | ours | (local) | Turns the verified script into audio (Runware `inworld:tts@1.5-mini`, macOS `say` fallback) |
 | Mock Judge | bought | `agent1qdw78f0jpgdnpnn9tvw2mcnw9mrt52s6cvhcttx6c87nvdpk75xcc8dychu` | Five hard audience questions |
 | Santa's Slides | bought | `agent1qw5543f00ffvsqfqd27fm8tlx7lfhcdn5xu9954w7sglaefm2z2aktfgmpc` | A .pptx deck with speaker notes |
 
@@ -55,8 +54,6 @@ All three of our agents speak the Agent Chat Protocol, so you can also use them 
 | [Mock Judge](https://agentverse.ai/agents/details/agent1qdw78f0jpgdnpnn9tvw2mcnw9mrt52s6cvhcttx6c87nvdpk75xcc8dychu/profile) | tasos (built by AVemmos) | Five hard audience questions for Q&A prep, from the paper title and summary |
 | [Santa's Slides](https://agentverse.ai/agents/details/agent1qw5543f00ffvsqfqd27fm8tlx7lfhcdn5xu9954w7sglaefm2z2aktfgmpc/profile) | siddharthhtyagi | A 6-slide research deck with speaker notes, made from the verified script |
 
-The voice is Runware's `inworld:tts@1.5-mini` model. Where Runware isn't available, macOS `say` is the fallback.
-
 ---
 
 ## Architecture
@@ -70,10 +67,10 @@ Website (React) ──POST /jobs──► Job store (FastAPI + SQLite) ──Job
                                       │                                        ▼           │ (max once)
                                       │                                     Verifier ──────┘
                                       │                           (paper check + script check)
-                                      │                                        │ Verified
+                                      │                                        │ verified
                                       │                                        ▼
-                                      └──────────────────────────────────── TTS agent
-                                                                       audio + bought calls
+                                      └──────────────────────────────────── Verifier
+                                                                  bought calls, then done
                                                                     (in parallel, 60 s timeout)
                                                                       ┌────────┴────────┐
                                                                 Santa's Slides     Mock Judge
@@ -93,9 +90,9 @@ New results travel as job store outputs (`GET /jobs/{id}` → `outputs`):
 | `paper_claims` | Verifier | JSON list of `{claim, verdict, quote, source_url, reasoning}` (the store keeps outputs as text, so `JSON.parse` it) |
 | `paper_score` | Verifier | Share of paper claims supported, `0`–`1` |
 | `paper_check_note` | Verifier | Shown instead when the paper can't be checked (e.g. no source links) |
-| `audio_url`, `audio_source`, `audio_error` | TTS agent | The talk audio, `runware` or `say`, or why it failed |
-| `slides_url`, `slides_outline`, `slides_error` | TTS agent | The deck link, slide titles as a fallback, or the error |
-| `judge_questions`, `judge_error` | TTS agent | The 5 questions, or the error |
+| `audio_error` | Verifier | Always "Audio not included" |
+| `slides_url`, `slides_outline`, `slides_error` | Verifier | The deck link, slide titles as a fallback, or the error |
+| `judge_questions`, `judge_error` | Verifier | The 5 questions, or the error |
 
 ---
 
@@ -140,7 +137,6 @@ The Verifier can't make up its own evidence. Every verdict must quote a real pas
 - **Website:** React 19 + Vite + Tailwind
 - **Reading sources:** `httpx`, `trafilatura`, `pypdf`, GitHub REST API
 - **Verification:** `rank_bm25`, `model2vec` embeddings, `numpy`, `rapidfuzz`
-- **Voice:** Runware (`inworld:tts@1.5-mini`), macOS `say` as the fallback
 
 ---
 
@@ -202,10 +198,9 @@ cp .env.example .env
 | `GLASSER_API_KEY` | The Scraper uses it to find code/dataset links (one paid search per job). Get one at https://glasser.ai. Without it the search is skipped |
 | `JOBSTORE_URL`, `JOBSTORE_TOKEN` | Job store address (default `http://localhost:8000`) and write token for public deploys |
 | `AGENTVERSE_API_KEY` | Agentverse registration |
-| `SCRAPER_SEED`, `PITCH_SEED`, `VERIFIER_SEED`, `TTS_SEED` | Keep each agent's address the same across restarts. Keep them secret |
+| `SCRAPER_SEED`, `PITCH_SEED`, `VERIFIER_SEED` | Keep each agent's address the same across restarts. Keep them secret |
 | `SCRAPER_HANDLE`, `PITCH_HANDLE`, `VERIFIER_HANDLE` | Agentverse handles (`winterhack-scraper`, `coby-pitch`, `coby-verifier`) |
 | `JUDGE_AGENT_ADDRESS`, `SLIDES_AGENT_ADDRESS` | The two bought agents (addresses above) |
-| `RUNWARE_API_KEY`, `RUNWARE_VOICE` | Voice (`Olivia` or `Edward`) |
 
 ### 3. Run
 
@@ -241,7 +236,7 @@ cd agents/verifier && uv run pytest -q              # Verifier layers
 - Up to 8 paper claims and 20 script claims; one rewrite pass.
 - Two-column PDFs can come out garbled; the arXiv HTML page reads better.
 - If a source can't be read, the job continues with the others and shows a warning.
-- If audio or a bought agent fails, the verified script and the other panels still show.
+- If a bought agent fails, the verified script and the other panels still show.
 
 ---
 

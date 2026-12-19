@@ -257,5 +257,5 @@ async def _run(
         await store.set_output("score_v2", score)  # no fix needed: v2 score = v1 score
     await store.set_status("verified")
     await send_verified(score)
-    await store.event(f"Final score {score:.0%} — sent to TTS")
+    await store.event(f"Final score {score:.0%}")
     return Outcome("verified", score, failed, error)

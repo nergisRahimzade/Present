@@ -1,11 +1,11 @@
 """Register the pipeline agents on Agentverse in one go.
 
-    .venv/bin/python scripts/register_agents.py            # register all four
+    .venv/bin/python scripts/register_agents.py            # register all three
     .venv/bin/python scripts/register_agents.py --check    # only show what's missing
     .venv/bin/python scripts/register_agents.py scraper    # just one
 
-Needs in .env: AGENTVERSE_API_KEY and SCRAPER_SEED, PITCH_SEED, VERIFIER_SEED,
-TTS_SEED (any long secret phrase each; the seed *is* the agent's identity, so
+Needs in .env: AGENTVERSE_API_KEY and SCRAPER_SEED, PITCH_SEED, VERIFIER_SEED
+(any long secret phrase each; the seed *is* the agent's identity, so
 keep them and never share them). Handles default to @present-scraper etc.;
 override with SCRAPER_HANDLE etc.
 
@@ -27,10 +27,10 @@ os.environ["AGENT_MODE"] = "mailbox"  # before importing shared.config
 
 from shared import config  # noqa: E402
 
-NAMES = ["scraper", "pitch", "verifier"]  # the 3 submitted agents; add "tts" to register it
+NAMES = ["scraper", "pitch", "verifier"]  # the 3 submitted agents
 # Every agent the pipeline runs in mailbox mode needs its own seed, so the
 # check covers all of them, not only the ones being registered.
-ALL_AGENTS = ["scraper", "pitch", "verifier", "tts"]
+ALL_AGENTS = ["scraper", "pitch", "verifier"]
 
 
 def missing(names: list[str]) -> list[str]:
@@ -59,7 +59,7 @@ async def register(name: str) -> bool:
 def main() -> int:
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
     names = args or NAMES
-    unknown = set(names) - set(NAMES) - {"tts"}
+    unknown = set(names) - set(NAMES)
     if unknown:
         print(f"Unknown agent(s): {', '.join(unknown)}. Choose from {', '.join(NAMES)}.")
         return 2

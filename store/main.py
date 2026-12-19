@@ -95,7 +95,7 @@ async def _send_to_scraper(job_id: str, body: dict) -> None:
 STAGE_TIMEOUT_SEC = float(os.getenv("STAGE_TIMEOUT_SEC", "300"))
 WATCHDOG_INTERVAL_SEC = float(os.getenv("WATCHDOG_INTERVAL_SEC", "10"))
 STAGE_OWNER = {"created": "scraper", "scraping": "scraper", "writing": "pitch", "fixing": "pitch",
-               "verifying": "verifier", "verified": "tts", "tts": "tts"}
+               "verifying": "verifier", "verified": "verifier"}
 
 
 def fail_stale_jobs(now: float | None = None) -> list[str]:
@@ -156,9 +156,9 @@ async def create_job(job: NewJob, background: BackgroundTasks):
     return {"job_id": job_id}
 
 
-PIPELINE = ["scraper", "pitch", "verifier", "tts"]
+PIPELINE = ["scraper", "pitch", "verifier"]
 STEP_AGENT = {"created": None, "scraping": "scraper", "writing": "pitch", "fixing": "pitch",
-              "verifying": "verifier", "verified": "tts", "tts": "tts"}
+              "verifying": "verifier", "verified": "verifier"}
 CREDITS_FILE = ROOT / "credits.json"
 
 

@@ -141,8 +141,8 @@ def test_spec_fields_and_rejected_evidence(client):
     assert data["rejected_evidence"] == 1
 
 
-def test_verified_status_shows_tts_as_next(client):
+def test_verified_status_shows_the_verifier_finishing(client):
     j = _job(client)
     client.post(f"/jobs/{j}/status", json={"status": "verified"})
     agents = {a["name"]: a["status"] for a in client.get(f"/jobs/{j}").json()["agents"]}
-    assert agents["verifier"] == "done" and agents["tts"] == "working"
+    assert agents == {"scraper": "done", "pitch": "done", "verifier": "working"}

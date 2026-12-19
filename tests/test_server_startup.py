@@ -24,9 +24,9 @@ def _env(tmp_path, **extra):
             "PRESENT_IGNORE_AGENT_ENV": "1", "JOBSTORE_DB": str(tmp_path / "j.db"),
             "AUDIO_DIR": str(tmp_path / "audio"), "SCRAPER_PORT": str(BASE + 1),
             "PITCH_PORT": str(BASE + 2), "VERIFIER_PORT": str(BASE + 3),
-            "TTS_PORT": str(BASE + 4), "READY_TIMEOUT_SEC": "40",
+            "READY_TIMEOUT_SEC": "40",
             **{f"{n}_SEED": f"present-startup-{n.lower()}-seed" for n in
-               ("SCRAPER", "PITCH", "VERIFIER", "TTS")}, **extra}
+               ("SCRAPER", "PITCH", "VERIFIER")}, **extra}
 
 
 def _start(env, output=subprocess.PIPE):
@@ -80,8 +80,7 @@ def test_good_start_reports_every_agent_ready_and_restarts_on_crash(tmp_path):
             if code == 200:
                 break
             time.sleep(0.5)
-        assert body and body["ok"] and set(body["agents"]) == {"scraper", "pitch",
-                                                               "verifier", "tts"}
+        assert body and body["ok"] and set(body["agents"]) == {"scraper", "pitch", "verifier"}
         # an agent dying later takes the whole service down, so the host restarts it
         # only this service's pitch agent (its process group), never another run's
         prefix = "[supervisor] started pitch pid="
