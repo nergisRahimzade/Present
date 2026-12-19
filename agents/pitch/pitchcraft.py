@@ -23,6 +23,10 @@ from shared import llm
 TONES = ("formal", "informal")
 ANGLES = ("technical", "impact", "market")
 MAX_SENTENCES = {60: 8, 180: 20}
+# Prompt budget. Paper briefs from the Scraper run 7-8k characters (title, abstract,
+# method and results first, then features and tech), so the brief gets 12k.
+BRIEF_CHARS = 12000
+SOURCE_CHARS = 8000
 
 VOICE = {
     "formal": {
@@ -162,7 +166,18 @@ AUDIENCE = {
     "is clever; show the working parts.",
     "investors": "Audience: investors. Lead with the problem and who has it, then why this "
     "solution wins. Mention traction or market size only if the sources state it.",
+    # Research talks (Present for Researchers). Same wording as agents/pitch_agent.py so
+    # @coby-pitch and the default Pitch step write the same kind of talk.
+    "conference": "Audience: researchers at a conference talk. They know the field; be "
+    "precise and skip the basics. Structure: the problem the paper addresses, the method, "
+    "the main result(s), then exactly one limitation. Use only numbers that appear "
+    "verbatim in the BRIEF or SOURCES.",
+    "committee": "Audience: a thesis or grant committee. They judge rigor: make the "
+    "contribution and its evidence explicit. Structure: the problem the paper addresses, "
+    "the method, the main result(s), then exactly one limitation. Use only numbers that "
+    "appear verbatim in the BRIEF or SOURCES.",
 }
+RESEARCH = ("conference", "committee")
 
 # Words that make a pitch sound generated. Kept short so the model can obey it.
 BANNED = [
@@ -226,13 +241,13 @@ def detect_tone(text: str) -> str | None:
 
 
 def resolve_tone(tone: str | None, audience: str = "judges") -> str:
-    """An explicit tone wins; otherwise investors get formal and judges informal."""
+    """An explicit tone wins; otherwise investors and research talks get formal, judges informal."""
     tone = (tone or "").strip()
     if tone.lower() in TONES:
         return tone.lower()
     if tone.lower().startswith(CUSTOM) and len(tone) > len(CUSTOM):
         return tone
-    return "formal" if audience == "investors" else "informal"
+    return "formal" if audience in ("investors", *RESEARCH) else "informal"
 
 
 def voice(tone: str) -> dict:
@@ -318,8 +333,9 @@ def stub_script(brief: dict, tone: str | None = None) -> list[str]:
             if tone == "formal"
             else f"Under the hood it's {', '.join(tech)}."
         )
-    who = "investors" if brief.get("audience") == "investors" else "the judges"
-    out.append(f"{name} is the most loved tool of its kind and we invite {who} to try it.")
+    if brief.get("audience") not in RESEARCH:  # no sales line in a paper talk
+        who = "investors" if brief.get("audience") == "investors" else "the judges"
+        out.append(f"{name} is the most loved tool of its kind and we invite {who} to try it.")
     return out
 
 
@@ -332,7 +348,8 @@ async def llm_script(
     prompt = (
         f"Write a spoken pitch of at most {n} sentences.\n{style_prompt(tone, audience, angle)}\n"
         'Reply as JSON: {"sentences": ["...", "..."]}\n\n'
-        f"BRIEF:\n{json.dumps(brief)[:4000]}\n\nSOURCES:\n{context[:8000]}"
+        f"BRIEF:\n{json.dumps(brief, ensure_ascii=False)[:BRIEF_CHARS]}"
+        f"\n\nSOURCES:\n{context[:SOURCE_CHARS]}"
     )
     return await _write(prompt, tone, n)
 

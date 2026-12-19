@@ -3,11 +3,12 @@ import { useNavigate } from 'react-router-dom'
 import { Segmented } from '../components/Segmented'
 import { Shell } from '../components/Shell'
 import { SlotWord } from '../components/SlotWord'
+import { StarBorder } from '../components/StarBorder'
 import { createJob } from '../lib/api'
 
 const HERO_WORDS = ['sourced', 'quoted', 'checked', 'proven']
 const FIELDS = [
-  { key: 'paper', label: 'Paper link', placeholder: 'https://arxiv.org/abs/1706.03762 or a .pdf link', required: true },
+  { key: 'paper', label: 'Your paper link', placeholder: 'https://arxiv.org/abs/1706.03762 or a .pdf link', required: true },
   { key: 'src1', label: 'Source link (optional)', placeholder: 'Cited paper, dataset page or code repo', required: false },
   { key: 'src2', label: 'Source link (optional)', placeholder: 'Cited paper, dataset page or code repo', required: false },
 ]
@@ -28,6 +29,7 @@ export function InputPage() {
   const [touched, setTouched] = useState(false)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [leaving, setLeaving] = useState(false)
 
   const fieldError = (f) => {
     const v = urls[f.key].trim()
@@ -48,7 +50,10 @@ export function InputPage() {
         length_sec: Number(length),
         audience,
       })
-      navigate(`/jobs/${job_id}`)
+      // Let the star border sparkle away before the results page takes over.
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      setLeaving(true)
+      setTimeout(() => navigate(`/jobs/${job_id}`), reduce ? 150 : 800)
     } catch (err) {
       setError(`Couldn't start the job: ${err.message}`)
       setBusy(false)
@@ -57,6 +62,7 @@ export function InputPage() {
 
   return (
     <Shell>
+      <StarBorder leaving={leaving} />
       <div className="grid items-start gap-12 pt-6 lg:grid-cols-[1.1fr_1fr] lg:pt-16">
         <section className="pop-in">
           <p className="label">Verified pitch workshop</p>
@@ -110,7 +116,7 @@ export function InputPage() {
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="grid gap-1.5">
-                <span className="text-sm font-medium">Box size</span>
+                <span className="text-sm font-medium">Box size (Pitch length)</span>
                 <Segmented
                   name="length"
                   value={length}
