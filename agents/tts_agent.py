@@ -2,7 +2,7 @@
 
 Verified -> final script -> audio file served by the job store at /audio/.
 
-Voice: Runware TTS (inworld:tts@1.5-mini, MP3) with RUNWARE_API_KEY and
+Voice: Runware TTS (inworld:tts@2, MP3; model in RUNWARE_MODEL) with RUNWARE_API_KEY and
 RUNWARE_VOICE (default Olivia); on any error, audio_error says why and macOS
 `say` is the fallback. If TTS_AGENT_ADDRESS is set, that bought TTS agent is
 used instead of Runware. If audio fails entirely, the job still finishes and
@@ -155,7 +155,7 @@ async def fallback_audio(job_id: str, text: str) -> dict:
 # --------------------------------------------------------------------------- #
 
 RUNWARE_URL = "https://api.runware.ai/v1"
-RUNWARE_MODEL = "inworld:tts@1.5-mini"
+RUNWARE_MODEL = os.getenv("RUNWARE_MODEL", "inworld:tts@2")
 RUNWARE_MIN, RUNWARE_MAX = 2, 2000  # characters per request
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _logged_raw = False
