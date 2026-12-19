@@ -8,7 +8,7 @@ import { createJob } from '../lib/api'
 
 const HERO_WORDS = ['sourced', 'quoted', 'checked', 'proven']
 const FIELDS = [
-  { key: 'paper', label: 'Paper link', placeholder: 'https://arxiv.org/abs/1706.03762 or a .pdf link', required: true },
+  { key: 'paper', label: 'Your paper link', placeholder: 'https://arxiv.org/abs/1706.03762 or a .pdf link', required: true },
   { key: 'src1', label: 'Source link (optional)', placeholder: 'Cited paper, dataset page or code repo', required: false },
   { key: 'src2', label: 'Source link (optional)', placeholder: 'Cited paper, dataset page or code repo', required: false },
 ]
