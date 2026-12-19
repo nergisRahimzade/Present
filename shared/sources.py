@@ -7,6 +7,7 @@ import base64
 import io
 import os
 import re
+import unicodedata
 from urllib.parse import urlparse
 
 import httpx
@@ -29,20 +30,31 @@ async def fetch_github(client: httpx.AsyncClient, owner: str, repo: str) -> list
     """Return [(source_url, text)] for README and dependency files."""
     out = []
     base = f"https://api.github.com/repos/{owner}/{repo}"
-    meta = await client.get(base, headers=_gh_headers())
+
+    async def get(url: str) -> httpx.Response:
+        # a renamed or moved repo answers with a redirect
+        return await client.get(url, headers=_gh_headers(), follow_redirects=True)
+
+    def page(resp: httpx.Response, default: str) -> str:
+        # keep the owner/repo of the link we were given, even if the repo was renamed, so
+        # sources can be matched to the job's links (GitHub redirects the old address)
+        _, blob, path = (resp.json().get("html_url") or "").partition("/blob/")
+        return f"https://github.com/{owner}/{repo}/blob/{path}" if blob else default
+
+    meta = await get(base)
     meta.raise_for_status()
     desc = meta.json().get("description") or ""
     if desc:
         out.append((f"https://github.com/{owner}/{repo}", f"{repo}: {desc}"))
-    readme = await client.get(f"{base}/readme", headers=_gh_headers())
+    readme = await get(f"{base}/readme")
     if readme.status_code == 200:
         text = base64.b64decode(readme.json()["content"]).decode("utf-8", "replace")
-        out.append((readme.json().get("html_url", base), text))
+        out.append((page(readme, base), text))
     for name in DEP_FILES:
-        r = await client.get(f"{base}/contents/{name}", headers=_gh_headers())
+        r = await get(f"{base}/contents/{name}")
         if r.status_code == 200:
             text = base64.b64decode(r.json()["content"]).decode("utf-8", "replace")
-            out.append((r.json().get("html_url", name), f"[{name}]\n{text}"))
+            out.append((page(r, name), f"[{name}]\n{text}"))
     return out
 
 
@@ -56,7 +68,10 @@ def pdf_text(data: bytes) -> str:
         size += len(out[-1])
         if size >= MAX_SOURCE_CHARS:
             break
-    text = re.sub(r"(?<![-\w])([a-z]+)-\n([a-z]+)(?!-)", r"\1\2", "\n".join(out))
+    # "\ufb01" (fi as one character) and the like, so "confidential" can be searched and quoted
+    text = re.sub("[\ufb00-\ufb06]", lambda m: unicodedata.normalize("NFKC", m.group()),
+                  "\n".join(out))
+    text = re.sub(r"(?<![-\w])([A-Z]?[a-z]+)-\n([a-z]+)(?!-)", r"\1\2", text)
     # PDFs can hold NULs and broken characters that can't be stored as UTF-8
     return text.replace("\0", "").encode("utf-8", "ignore").decode("utf-8")
 

@@ -178,6 +178,15 @@ def stub_brief(chunks: list[dict]) -> dict:
     return _with_aliases({**brief, **paper})
 
 
+# The cited text must itself speak of a limitation or future work (the LLM likes to
+# promote any weakness it reads about), or directly follow text that does, as when the
+# section's heading ended the chunk before.
+LIMITATION_RE = re.compile(
+    r"limitations?\b|shortcomings?\b|threats\s+to\s+validity|beyond\s+the\s+scope"
+    r"|future\s+(?:work|research|directions?)|open\s+(?:questions?|problems?)"
+    r"|\bwe\s+(?:plan|intend|leave)\b", re.IGNORECASE)
+
+
 async def build_brief(chunks: list[dict],
                       first_link: frozenset[str] = frozenset()) -> dict:
     """LLM-based brief; each field keeps the URL and chunk it came from.
@@ -190,8 +199,16 @@ async def build_brief(chunks: list[dict],
         return _with_aliases(_empty_brief())
 
     url_by_id = {c["chunk_id"]: c["url"] for c in chunks}
-    context = "\n\n".join(f"[{c['chunk_id']}] ({'FIRST LINK' if c['url'] in first_link else 'other link'}, "
-                          f"from {c['url']})\n{c['text']}" for c in chunks)
+    states_limitation = set()
+    for prev, c in zip([None, *chunks], chunks):
+        near = c["text"]
+        if prev and prev["url"] == c["url"]:
+            near = f"{prev['text']}\n{near}"
+        if LIMITATION_RE.search(near):
+            states_limitation.add(c["chunk_id"])
+    context = "\n\n".join(
+        f"[{c['chunk_id']}] ({'FIRST LINK' if c['url'] in first_link else 'other link'}, "
+        f"from {c['url']})\n{c['text']}" for c in chunks)
     prompt = (
         "Read these chunks of text scraped from a research paper or project (the first "
         "link) and related links such as its code. Fill in a brief:\n"
@@ -201,7 +218,9 @@ async def build_brief(chunks: list[dict],
         "- problem: the problem it addresses\n"
         "- method: how it works, at most 2 sentences\n"
         "- results: the main findings, with their exact numbers, at most 2 sentences\n"
-        "- limitations: limitations or open questions the authors state themselves\n"
+        "- limitations: only what the authors explicitly call a limitation of their own "
+        "work (look for a limitations section), or future work. A trade-off they say they "
+        "counteract, a weakness of earlier work, or your own judgement doesn't count\n"
         "- metrics: up to 5 measured results or usage numbers, not settings or limits\n"
         "- features: up to 8 key contributions or features\n"
         "- tech: up to 15 tools, libraries, datasets or techniques used\n\n"
@@ -240,13 +259,17 @@ async def build_brief(chunks: list[dict],
     def entries(fields: list[BriefField], limit: int) -> list[dict]:
         return [e for e in map(entry, fields) if e][:limit]
 
+    limitations = entry(result.limitations)
+    if limitations and limitations["chunk_id"] not in states_limitation:
+        limitations = None
+
     return _with_aliases({
         "name": entry(result.title),
         "summary": entry(result.abstract),
         "problem": entry(result.problem),
         "method": entry(result.method),
         "results": entry(result.results),
-        "limitations": entry(result.limitations),
+        "limitations": limitations,
         "metrics": entries(result.metrics, 5),
         "features": entries(result.features, 8),
         "tech": entries(result.tech, 15),

@@ -18,9 +18,10 @@ from shared.messages import JobRequest  # noqa: E402
 
 URL = "https://example.org"
 FACT = {"value": "Exports notes", "chunk_id": "k0"}
+TITLE = {"value": "EchoNotes", "chunk_id": "k0"}
 
 
-def run_process(monkeypatch, llm, has_key=True):
+def run_process(monkeypatch, llm, has_key=True, page="# EchoNotes\n- Exports notes"):
     """Run one job with the network, job store and LLM replaced."""
     log = {"sent": [], "failed": [], "events": []}
 
@@ -29,7 +30,7 @@ def run_process(monkeypatch, llm, has_key=True):
             return llm(schema)
 
     async def fetch(client, url):
-        return [(url, "# EchoNotes\n- Exports notes")]
+        return [(url, page)]
 
     async def put(job_id, part, data):
         log[part] = data
@@ -63,9 +64,10 @@ def run_process(monkeypatch, llm, has_key=True):
 
 @pytest.mark.parametrize("fields", [
     {},
-    {"name": FACT},  # a name alone is not enough
-    {"summary": {"value": "Invented", "chunk_id": "k99"}},  # cites a chunk that doesn't exist
-    {"features": [{"value": "  ", "chunk_id": "k0"}]},
+    {"title": TITLE},  # a title alone is not enough
+    {"features": [FACT]},  # neither title nor abstract
+    {"abstract": {"value": "Invented", "chunk_id": "k99"}},  # cites a chunk that doesn't exist
+    {"title": TITLE, "features": [{"value": "  ", "chunk_id": "k0"}]},
 ])
 def test_empty_brief_fails_the_job(monkeypatch, fields):
     log = run_process(monkeypatch, lambda schema: schema(**fields))
@@ -74,20 +76,27 @@ def test_empty_brief_fails_the_job(monkeypatch, fields):
     assert not any("Brief ready" in e for e in log["events"])
 
 
-def test_llm_error_fails_the_job_with_its_own_message(monkeypatch):
+def test_llm_error_is_retried_once_then_uses_the_rule_based_brief(monkeypatch):
+    calls = []
+
     def down(schema):
-        raise scraper.ASI1Error("no key")
+        calls.append(1)
+        raise scraper.ASI1Error("down")
 
     log = run_process(monkeypatch, down)
-    assert log["sent"] == []
-    assert log["failed"] == ["The LLM could not build a brief: no key"]
+    assert len(calls) == 2
+    assert log["sent"] == ["pitch"] and log["failed"] == []
+    assert log["brief"]["title"]["value"] == "EchoNotes"
+    assert any("rule-based" in e for e in log["events"])
 
 
 def test_partial_brief_still_goes_to_pitch(monkeypatch):
-    log = run_process(monkeypatch, lambda schema: schema(features=[FACT]))
+    log = run_process(monkeypatch, lambda schema: schema(title=TITLE, features=[FACT]))
     assert log["sent"] == ["pitch"] and log["failed"] == []
-    assert log["brief"]["features"] == [{"value": "Exports notes", "source": URL}]
-    assert log["brief"]["name"] is None and log["brief"]["tone"] == "formal"
+    assert log["brief"]["features"] == [{**FACT, "source": URL}]
+    assert log["brief"]["name"] == log["brief"]["title"] == {**TITLE, "source": URL}
+    assert log["brief"]["abstract"] is None and log["brief"]["tone"] == "formal"
+    assert log["brief"]["paper_url"] == URL
 
 
 def test_without_a_key_the_rule_based_brief_is_used_and_flagged(monkeypatch):
@@ -96,5 +105,17 @@ def test_without_a_key_the_rule_based_brief_is_used_and_flagged(monkeypatch):
 
     log = run_process(monkeypatch, unused, has_key=False)
     assert log["sent"] == ["pitch"] and log["failed"] == []
-    assert log["brief"]["name"] == {"value": "EchoNotes", "source": URL}
+    assert log["brief"]["name"] == {**TITLE, "source": URL}
     assert any("rule-based" in e for e in log["events"])
+
+
+@pytest.mark.parametrize("page, kept", [
+    ("The simplified method is more vulnerable if an attacker overpowers the network.", False),
+    ("We leave the investigation of reasons for this open for future\nwork.", True),
+    ("A limitation of our study is its size.", True),
+])
+def test_limitations_need_the_authors_own_words(monkeypatch, page, kept):
+    claim = {"value": "It has a weakness", "chunk_id": "k0"}
+    log = run_process(monkeypatch, lambda schema: schema(title=TITLE, abstract=FACT,
+                                                         limitations=claim), page=page)
+    assert log["brief"]["limitations"] == ({**claim, "source": URL} if kept else None)
