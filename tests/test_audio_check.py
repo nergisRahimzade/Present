@@ -176,6 +176,7 @@ def test_bad_bought_wav_falls_back_to_say_then_browser(tmp_path, monkeypatch):
     async def event(job_id, agent, msg, level="info"):
         events.append((level, msg))
 
+    monkeypatch.setenv("TTS_AGENT_ADDRESS", "agent1qfakebought")  # bought voice configured
     monkeypatch.setattr(tts.chat, "ask", ask)
     monkeypatch.setattr(tts, "say_to_file", say_fails)
     for name, fn in (("put", put), ("get", get), ("status", status), ("event", event)):
