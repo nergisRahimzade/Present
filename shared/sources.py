@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import io
 import os
 import re
 from urllib.parse import urlparse
@@ -11,7 +13,7 @@ import httpx
 import trafilatura
 
 CHUNK_CHARS = 800
-MAX_SOURCE_CHARS = 30_000  # per source, so one huge page can't crowd out the others
+MAX_SOURCE_CHARS = 60_000  # per source, so one huge page can't crowd out the others
 DEP_FILES = ["requirements.txt", "pyproject.toml", "package.json"]
 
 
@@ -44,31 +46,77 @@ async def fetch_github(client: httpx.AsyncClient, owner: str, repo: str) -> list
     return out
 
 
+def pdf_text(data: bytes) -> str:
+    """Text of a PDF, up to MAX_SOURCE_CHARS, with words split across lines rejoined."""
+    from pypdf import PdfReader  # only needed for PDFs; not in every agent's venv
+
+    out, size = [], 0
+    for page in PdfReader(io.BytesIO(data)).pages:
+        out.append(page.extract_text() or "")
+        size += len(out[-1])
+        if size >= MAX_SOURCE_CHARS:
+            break
+    text = re.sub(r"(?<![-\w])([a-z]+)-\n([a-z]+)(?!-)", r"\1\2", "\n".join(out))
+    # PDFs can hold NULs and broken characters that can't be stored as UTF-8
+    return text.replace("\0", "").encode("utf-8", "ignore").decode("utf-8")
+
+
 async def fetch_page(client: httpx.AsyncClient, url: str) -> list[tuple[str, str]]:
+    """A web page or a PDF."""
     resp = await client.get(url, follow_redirects=True)
     resp.raise_for_status()
+    if ("application/pdf" in resp.headers.get("content-type", "").lower()
+            or (urlparse(url).path.lower().endswith(".pdf") and b"%PDF" in resp.content[:1024])):
+        text = await asyncio.to_thread(pdf_text, resp.content)
+        if not text.strip():
+            raise ValueError("no readable text in this PDF (scanned images?)")
+        return [(url, text)]
     text = trafilatura.extract(resp.text, include_comments=False) or ""
     if not text.strip():
         raise ValueError("no readable text (JS-only page?)")
     return [(url, text)]
 
 
+async def fetch_arxiv(client: httpx.AsyncClient, paper_id: str) -> list[tuple[str, str]]:
+    """The paper's HTML version, or its PDF when there is no (readable) HTML."""
+    try:
+        return await fetch_page(client, f"https://arxiv.org/html/{paper_id}")
+    except (httpx.HTTPError, ValueError):
+        return await fetch_page(client, f"https://arxiv.org/pdf/{paper_id}")
+
+
+def _pieces(text: str) -> list[tuple[int, int]]:
+    """(start, end) of each paragraph; ones over CHUNK_CHARS are split at line ends,
+    then sentence ends, then anywhere. Papers come as one paragraph with no blank lines."""
+    spans = [(0, len(text))]
+    for sep in (r"\n\s*\n", r"\n", r"(?<=[.!?])\s+"):
+        out = []
+        for start, end in spans:
+            if sep != r"\n\s*\n" and end - start <= CHUNK_CHARS:
+                out.append((start, end))
+                continue
+            pos = start
+            for m in re.finditer(sep, text[start:end]):
+                out.append((pos, start + m.start()))
+                pos = start + m.end()
+            out.append((pos, end))
+        spans = out
+    return [(s, min(s + CHUNK_CHARS, end)) for start, end in spans
+            for s in range(start, end, CHUNK_CHARS) if text[s:min(s + CHUNK_CHARS, end)].strip()]
+
+
 def chunk(url: str, text: str, start_id: int) -> list[dict]:
     text = text[:MAX_SOURCE_CHARS]
-    paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
-    chunks, buf, offset, buf_start = [], "", 0, 0
-    for p in paras:
-        if buf and len(buf) + len(p) > CHUNK_CHARS:
-            chunks.append((buf, buf_start))
-            buf, buf_start = "", offset
-        buf = f"{buf}\n\n{p}" if buf else p
-        offset += len(p) + 2
-    if buf:
-        chunks.append((buf, buf_start))
+    spans: list[list[int]] = []
+    for start, end in _pieces(text):
+        if spans and end - spans[-1][0] <= CHUNK_CHARS:
+            spans[-1][1] = end
+        else:
+            spans.append([start, end])
     return [
-        {"chunk_id": f"k{start_id + i}", "url": url, "text": t, "start_offset": s,
-         "end_offset": s + len(t)}
-        for i, (t, s) in enumerate(chunks)
+        {"chunk_id": f"k{start_id + i}", "url": url, "text": text[s:e].strip(),
+         "start_offset": s, "end_offset": e}
+        for i, (s, e) in enumerate(spans)
     ]
 
 
@@ -85,11 +133,15 @@ def chunk_sources(sources: list[tuple[str, str]]) -> list[dict]:
 
 
 async def fetch_url(client: httpx.AsyncClient, url: str) -> list[tuple[str, str]]:
-    """GitHub repo links go through the API; anything else is fetched as a page."""
+    """GitHub repos go through the API, arXiv abstract links to the full paper;
+    anything else is fetched as a page or PDF."""
     parts = urlparse(url)
     bits = [b for b in parts.path.split("/") if b]
     if parts.netloc.endswith("github.com") and len(bits) >= 2:
         return await fetch_github(client, bits[0], bits[1].removesuffix(".git"))
+    arxiv = parts.netloc.lower() in {"arxiv.org", "www.arxiv.org"}
+    if arxiv and len(bits) >= 2 and bits[0] == "abs":
+        return await fetch_arxiv(client, "/".join(bits[1:]))
     return await fetch_page(client, url)
 
 

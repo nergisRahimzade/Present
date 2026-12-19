@@ -44,9 +44,12 @@ class BriefField(BaseModel):
 
 class LLMBrief(BaseModel):
     """Anything the sources don't state stays null / empty."""
-    name: BriefField | None = None
-    summary: BriefField | None = None
+    title: BriefField | None = None
+    abstract: BriefField | None = None
     problem: BriefField | None = None
+    method: BriefField | None = None
+    results: BriefField | None = None
+    limitations: BriefField | None = None
     metrics: list[BriefField] = []
     features: list[BriefField] = []
     tech: list[BriefField] = []
@@ -62,14 +65,80 @@ def _is_noise(line: str) -> bool:
     return len(line) < 15 or bool(NOISE_RE.search(line))
 
 
+def _with_aliases(brief: dict) -> dict:
+    """title/abstract are the same entries as name/summary, which Pitch reads. They go
+    last because Pitch only reads the first part of the brief."""
+    return {**brief, "title": brief["name"], "abstract": brief["summary"]}
+
+
+def _empty_brief() -> dict:
+    return {"name": None, "summary": None, "problem": None, "method": None, "results": None,
+            "limitations": None, "metrics": [], "features": [], "tech": []}
+
+
+BOILERPLATE_RE = re.compile(r"permission|copyright|licen[sc]e|arxiv:|preprint|proceedings", re.I)
+SECTION_RE = {  # whole heading lines, with or without a number ("3 Model Architecture")
+    k: re.compile(rf"(?:#+\s*)?(?:\d+(?:\.\d+)*\.?\s+)?(?:{v})\s*:?", re.IGNORECASE)
+    for k, v in {
+        "summary": "abstract",
+        "method": r"(?:our |proposed )?(?:methods?|methodology|approach|model(?: architecture)?)",
+        "results": r"(?:main |experimental )?results(?: and discussion)?|experiments|evaluation",
+        "limitations": r"limitations(?: and .{1,30})?",
+    }.items()
+}
+HEADING_RE = re.compile(r"(?:#+\s*)?\d+(?:\.\d+)*\.?\s+[A-Z][^.]{2,60}|(?:#+\s*)?introduction",
+                        re.IGNORECASE)
+
+
+REFERENCES_RE = re.compile(r"(?:#+\s*)?(?:\d+\.?\s+)?(?:references|bibliography)", re.IGNORECASE)
+
+
+def _stub_paper(chunks: list[dict]) -> dict:
+    """Title and sections of a paper, found by its headings; {} if it isn't a paper."""
+    lines = [(ln.strip(), c) for c in chunks if c["url"] == chunks[0]["url"]
+             for ln in c["text"].splitlines() if ln.strip()]
+    start = next((i for i, (ln, _) in enumerate(lines[:80])
+                  if SECTION_RE["summary"].fullmatch(ln)), None)
+    if start is None:
+        return {}
+
+    def entry(value: str, c: dict) -> dict:
+        return {"value": value, "source": c["url"], "chunk_id": c["chunk_id"]}
+
+    out = {}
+    skipping = False  # a notice above the title, up to the end of its sentence
+    for ln, c in lines[:start]:
+        if skipping or BOILERPLATE_RE.search(ln):
+            skipping = not ln.endswith(".")
+        elif len(ln) >= 10:
+            out["name"] = entry(ln.lstrip("# "), c)
+            break
+    for key, pattern in SECTION_RE.items():
+        i = next((i for i, (ln, _) in enumerate(lines) if pattern.fullmatch(ln)), None)
+        if i is None:
+            continue
+        body = []
+        for ln, c in lines[i + 1:]:
+            if HEADING_RE.fullmatch(ln) or sum(map(len, body)) > 600:
+                break
+            body.append(ln)
+        text = " ".join(body)
+        if len(text) > 600:  # end on a full sentence
+            text = text[:600].rsplit(". ", 1)[0].rstrip(".") + "."
+        if text:
+            out[key] = entry(text, lines[i + 1][1])
+    return out
+
+
 def stub_brief(chunks: list[dict]) -> dict:
     """Rule-based brief, used when there is no LLM key or the LLM keeps failing."""
-    brief = {"name": None, "summary": None, "problem": None, "metrics": [],
-             "features": [], "tech": []}
+    brief = _empty_brief()
+    paper = _stub_paper(chunks) if chunks else {}
+    in_references = False
     heading = url = ""
     for c in chunks:
         if c["url"] != url:  # a heading only covers its own source
-            heading, url = "", c["url"]
+            heading, url, in_references = "", c["url"], False
 
         def entry(value: str) -> dict:
             return {"value": value, "source": c["url"], "chunk_id": c["chunk_id"]}
@@ -82,6 +151,10 @@ def stub_brief(chunks: list[dict]) -> dict:
                     brief["tech"].append(entry(m.group(1)))
             continue
         for ln in lines:
+            # a paper's bibliography is a list, but not of features
+            in_references |= bool(paper and REFERENCES_RE.fullmatch(ln))
+            if in_references:
+                break
             if ln.startswith("#"):  # headings are short, so only the name check applies
                 heading = ln.lstrip("# ").strip()
                 if not brief["name"]:
@@ -102,27 +175,40 @@ def stub_brief(chunks: list[dict]) -> dict:
     brief["metrics"] = brief["metrics"][:5]
     brief["features"] = brief["features"][:8]
     brief["tech"] = brief["tech"][:15]
-    return brief
+    return _with_aliases({**brief, **paper})
 
 
-async def build_brief(chunks: list[dict]) -> dict:
+async def build_brief(chunks: list[dict],
+                      first_link: frozenset[str] = frozenset()) -> dict:
     """LLM-based brief; each field keeps the URL and chunk it came from.
 
+    first_link: source URLs read from the job's first link (the paper).
     Fields the sources don't support are None / left out, never guessed.
     Raises RuntimeError if the LLM call fails, so that isn't mistaken for a thin source.
     """
     if not chunks:
-        return {"name": None, "summary": None, "problem": None, "metrics": [],
-                "features": [], "tech": []}
+        return _with_aliases(_empty_brief())
 
     url_by_id = {c["chunk_id"]: c["url"] for c in chunks}
-    context = "\n\n".join(f"[{c['chunk_id']}] (from {c['url']})\n{c['text']}" for c in chunks)
+    context = "\n\n".join(f"[{c['chunk_id']}] ({'FIRST LINK' if c['url'] in first_link else 'other link'}, "
+                          f"from {c['url']})\n{c['text']}" for c in chunks)
     prompt = (
-        "Read these chunks of text scraped from a project's links. Fill in a brief: "
-        "the project's name, a one-sentence summary, the problem it solves, up to 5 "
-        "metrics (measured results or usage numbers, not settings or limits), up to 8 "
-        "key features, and up to 15 tech stack items.\n\n"
+        "Read these chunks of text scraped from a research paper or project (the first "
+        "link) and related links such as its code. Fill in a brief:\n"
+        "- title: the paper's title, or the project's name if it isn't a paper\n"
+        "- abstract: what the paper or project does, at most 3 sentences, close to the "
+        "wording of its abstract or description\n"
+        "- problem: the problem it addresses\n"
+        "- method: how it works, at most 2 sentences\n"
+        "- results: the main findings, with their exact numbers, at most 2 sentences\n"
+        "- limitations: limitations or open questions the authors state themselves\n"
+        "- metrics: up to 5 measured results or usage numbers, not settings or limits\n"
+        "- features: up to 8 key contributions or features\n"
+        "- tech: up to 15 tools, libraries, datasets or techniques used\n\n"
         "Rules:\n"
+        "- If the first link is a paper, take title, abstract, problem, method, results and "
+        "limitations only from FIRST LINK chunks, and don't mix up the paper's results with "
+        "those of other work it cites.\n"
         "- Use only what the chunk text explicitly states. Never invent, guess or "
         "infer, and don't use outside knowledge.\n"
         "- A URL or domain name is not evidence about the project.\n"
@@ -130,7 +216,8 @@ async def build_brief(chunks: list[dict]) -> dict:
         "itself as the project, a feature or tech, unless the text says so.\n"
         "- Ignore install and setup steps, badges, license text, tables of contents "
         "and lines that are only links.\n"
-        "- If the text doesn't state the name, summary or problem, return null for it. "
+        "- If the text doesn't state the title, abstract, problem, method, results or "
+        "limitations, return null for it. "
         "If it doesn't state metrics, features or tech, return an empty list. A mostly "
         "empty brief is correct when the text says little; don't pad lists.\n"
         "- For every field you fill, give the chunk_id of the chunk that states it.\n"
@@ -153,22 +240,26 @@ async def build_brief(chunks: list[dict]) -> dict:
     def entries(fields: list[BriefField], limit: int) -> list[dict]:
         return [e for e in map(entry, fields) if e][:limit]
 
-    return {
-        "name": entry(result.name),
-        "summary": entry(result.summary),
+    return _with_aliases({
+        "name": entry(result.title),
+        "summary": entry(result.abstract),
         "problem": entry(result.problem),
+        "method": entry(result.method),
+        "results": entry(result.results),
+        "limitations": entry(result.limitations),
         "metrics": entries(result.metrics, 5),
         "features": entries(result.features, 8),
         "tech": entries(result.tech, 15),
-    }
+    })
 
 
-async def _brief_with_fallback(ctx: Context, job_id: str, chunks: list[dict]) -> dict:
+async def _brief_with_fallback(ctx: Context, job_id: str, chunks: list[dict],
+                               first_link: frozenset[str]) -> dict:
     """LLM brief, retried once; rule-based if there is no key or both tries fail."""
     if llm.available():
         for attempt in (1, 2):
             try:
-                return await build_brief(chunks)
+                return await build_brief(chunks, first_link)
             except Exception as exc:  # bad JSON, timeout, rate limit, ...
                 ctx.logger.exception("LLM brief failed")
                 reason = type(exc.__cause__ or exc).__name__
@@ -217,11 +308,18 @@ async def run_job(ctx: Context, req: JobRequest) -> None:
         raise RuntimeError("None of the links could be scraped")
     chunks = chunk_sources(sources)
     await jobstore.put(job_id, "chunks", chunks)
-    brief = await _brief_with_fallback(ctx, job_id, chunks)
+    if not results[0]:
+        await jobstore.event(job_id, NAME, "The first link (the paper) could not be read: the "
+                             "brief is based on the other links only", level="warning")
+    first_link = frozenset(url for url, _ in results[0])
+    brief = await _brief_with_fallback(ctx, job_id, chunks, first_link)
     brief.update({"length_sec": req.length_sec, "audience": req.audience, "urls": req.urls,
+                  "paper_url": req.urls[0],  # the first link is the paper
                   "tone": req.tone})
     await jobstore.put(job_id, "brief", brief)
-    if not (brief["summary"] or brief["features"] or brief["tech"]):  # a name alone is no pitch
+    # needs a title or abstract, and more than a name alone
+    if not (brief["title"] or brief["abstract"]) or not any(
+            brief[k] for k in ("abstract", "method", "results", "features", "tech")):
         raise RuntimeError("The links don't say enough about the project to write a pitch "
                            "(no summary, features or tech found). Try a GitHub repo with a "
                            "README, or a page that describes the project.")

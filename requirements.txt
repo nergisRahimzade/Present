@@ -3,6 +3,7 @@ fastapi
 uvicorn
 httpx
 trafilatura
+pypdf  # text from PDF papers
 rank_bm25
 numpy
 rapidfuzz
